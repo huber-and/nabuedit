@@ -8,6 +8,8 @@ include::example$deployment.puml[]
 
 == Build
 
+The workflow `test.yml` checks every pull request and every push to `main`.
+
 The workflow `build.yml` runs the tests and then builds on three machines.
 
 [cols="1,2"]

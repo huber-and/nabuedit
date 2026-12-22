@@ -1,0 +1,37 @@
+# Before merging an update of the app: `npm run licenses` renews THIRD-PARTY-NOTICES.txt, see CONTRIBUTING.md.
+
+version: 2
+
+# One pull request for page and backend, because the npm packages and the crates of Tauri belong together.
+multi-ecosystem-groups:
+  app:
+    schedule:
+      interval: "weekly"
+
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    patterns: ["*"]
+    multi-ecosystem-group: "app"
+
+  - package-ecosystem: "cargo"
+    directory: "/src-tauri"
+    patterns: ["*"]
+    multi-ecosystem-group: "app"
+
+  # Only builds the documentation.
+  - package-ecosystem: "npm"
+    directory: "/docs"
+    schedule:
+      interval: "weekly"
+    groups:
+      docs:
+        patterns: ["*"]
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      github-actions:
+        patterns: ["*"]
