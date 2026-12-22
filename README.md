@@ -240,6 +240,11 @@ repository secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PA
 For a snapshot of any branch, start the *Build* workflow by hand (`gh workflow run build.yml`). Its
 installers are attached to the run and no release is created.
 
+## Contributing
+
+Issues and pull requests are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md). Please report security issues privately, as
+described in [SECURITY.md](SECURITY.md).
+
 ## License
 
 [Apache License 2.0](LICENSE). The third-party software in the app is listed in
