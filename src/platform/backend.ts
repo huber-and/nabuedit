@@ -18,7 +18,8 @@
 
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type { KubeBackup, KubeContexts, KubeDeployment, KubePod } from '../kube/kube';
-import type { KubeKind, KubeObject } from '../kube/kube-text';
+import type { KubeKind, KubeObject, KubeLogRef, KubeRef, KubeSource } from '../kube/kube-text';
+import type { FilterInput } from '../logs/log-view';
 
 export { Channel };
 
@@ -59,6 +60,19 @@ export interface SortFormatFiles {
   readonly problems: readonly string[];
 }
 
+export type OpenSource<K extends KubeSource = KubeSource> =
+  | { readonly path: string }
+  | { readonly text: { readonly title: string; readonly text: string } }
+  | { readonly kube: K };
+
+/** What the app is asked to show from outside, see `src-tauri/src/requests.rs`. */
+export type OpenRequest =
+  | { readonly type: 'open'; readonly source: Exclude<OpenSource<KubeRef>, { text: unknown }>; readonly line?: number }
+  /** The token is released once the comparison is closed. */
+  | { readonly type: 'compare'; readonly left: OpenSource<KubeRef>; readonly right: OpenSource<KubeRef>; readonly token?: string }
+  /** The filter and the time as typed. */
+  | ({ readonly type: 'log'; readonly source: Exclude<OpenSource<KubeLogRef>, { text: unknown }>; readonly at: string } & Readonly<FilterInput>);
+
 /**
  * The commands of the Rust backend in `src-tauri/src`, with their arguments and result. Only this module calls them,
  * and the stand-in in `dev/mock-tauri.ts` serves the same table, so the compiler finds a command that one side lacks.
@@ -66,7 +80,8 @@ export interface SortFormatFiles {
  */
 export interface Backend {
   set_unsaved: [{ unsaved: boolean }, void];
-  take_open_requests: [void, string[]];
+  take_open_requests: [void, OpenRequest[]];
+  /** Of a file, or the token of a comparison. */
   release_waiters: [{ path: string }, void];
   font_families: [void, string[]];
   restart: [void, void];

@@ -21,7 +21,7 @@
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import type { KubePod, KubeRef } from '../src/kube/kube';
 import type { KubeObject } from '../src/kube/kube-text';
-import type { BackendArgs, BackendCommand, BackendResult, KubeLogEvent } from '../src/platform/backend';
+import type { BackendArgs, BackendCommand, BackendResult, KubeLogEvent, OpenRequest } from '../src/platform/backend';
 
 /** The ids of the menu entries by their resource number. */
 const menuIds: string[] = [];
@@ -30,7 +30,9 @@ const mock = {
   files: new Map<string, Uint8Array>(),
   /** Set an entry to pretend another program wrote the file. */
   modified: new Map<string, number>(),
-  openRequests: [] as string[],
+  openRequests: [] as OpenRequest[],
+  /** Files and comparisons that a waiting command was told about. */
+  released: [] as string[],
   recent: [] as string[],
   /** Entries of the menu "Zuletzt geöffnet" with their actions. */
   recentMenu: [] as Array<{ text?: string; handler?: { onmessage: (id: string) => void } }>,
@@ -82,6 +84,8 @@ const mock = {
     ].map(([pod, line]) => `[pod/shop-${pod}/app] 2026-12-16T${line}\n`).join(''),
     'app-previous': '2026-12-16T09:00:00Z 2026-12-16 09:00:00.000 ERROR [main] shop.App out of memory\n',
   } as Record<string, string>,
+  /** How many lines of a log were asked for. */
+  tails: [] as number[],
   follows: new Map<number, { send: (event: unknown) => void; request: Record<string, unknown> }>(),
   backups: [] as Array<{ id: string; time: number; place: Record<string, string>; object: unknown }>,
   /** Version the update check finds. */
@@ -105,7 +109,7 @@ const object = (value: MockObject) => structuredClone(value) as unknown as KubeO
 const backend: Stub = {
   set_unsaved: () => undefined,
   take_open_requests: () => mock.openRequests.splice(0),
-  release_waiters: () => undefined,
+  release_waiters: ({ path }) => void mock.released.push(path),
   font_families: () => ['Arial', 'Courier New', 'Menlo', 'Monaco', 'No Such Font', 'Zapfino'],
   restart: () => undefined,
   recent_files: () => [...mock.recent],
@@ -152,7 +156,10 @@ const backend: Stub = {
   },
   kube_pods: ({ namespace, selector }) => (mock.pods[namespace] ?? []).filter(({ name }) => !selector || name.startsWith(selector.split('=')[1]!)) as KubePod[],
   kube_deployments: ({ namespace }) => (namespace === 'default' ? [{ name: 'shop', ready: 2, wanted: 2, selector: 'app=shop', containers: 1 }] : []),
-  kube_log: ({ request: { target } }) => mock.podLogs['selector' in target ? target.selector : target.pod.container + (target.pod.previous ? '-previous' : '')] ?? '',
+  kube_log: ({ request: { target, tail } }) => {
+    mock.tails.push(tail);
+    return mock.podLogs['selector' in target ? target.selector : target.pod.container + (target.pod.previous ? '-previous' : '')] ?? '';
+  },
   kube_follow: ({ id, channel, request }) => {
     mock.follows.set(id, { send: (event) => channel.onmessage(event as KubeLogEvent), request: request as unknown as Record<string, unknown> });
   },

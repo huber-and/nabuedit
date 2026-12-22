@@ -1,0 +1,22 @@
+@startuml show_request
+skinparam shadowing false
+actor Assistant
+participant "nabuedit --mcp" as mcp
+participant Backend
+participant Page
+actor User
+Assistant -> mcp : show_log, compare, open
+mcp -> mcp : check the file, or the names with kubectl
+mcp -> mcp : write a request file
+mcp -> Backend : hand over the file through the system
+Backend -> Backend : read and delete it
+mcp --> Assistant : handed over
+Backend -> Page : event open-requests
+Page -> Backend : take_open_requests
+Backend --> Page : request
+opt a Secret
+  Page -> User : may it be shown?
+end
+Page -> Backend : read the file or the object
+Page -> User : tab, comparison or log at the time
+@enduml

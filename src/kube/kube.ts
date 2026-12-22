@@ -103,10 +103,11 @@ export class Kube {
     return ref.kind === 'Pod' ? new PodLogReader(position) : new GroupLogReader(ref.name, ref.severalContainers, position);
   }
 
-  async read(source: KubeSource): Promise<KubeContent> {
+  /** Of a log, the last lines: as many as given, otherwise as the settings say. */
+  async read(source: KubeSource, lines = this.settings().podLogLines): Promise<KubeContent> {
     if (!isLogRef(source)) return { text: await this.text(source) };
     const reader = this.logReader(source);
-    const text = reader.read(await this.call('kube_log', { request: this.logRequest(source, this.settings().podLogLines) }));
+    const text = reader.read(await this.call('kube_log', { request: this.logRequest(source, lines) }));
     return { text, position: reader.position };
   }
 

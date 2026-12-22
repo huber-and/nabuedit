@@ -94,6 +94,19 @@ export async function confirmDiscard(title: string, text: string): Promise<boole
   return result === DISCARD || result === 'Ok';
 }
 
+/** An assistant wants to show Secrets. Until the user agrees, they are not even read. */
+export async function confirmSecrets(names: string[]): Promise<boolean> {
+  const show = t('Anzeigen', 'Show');
+  const result = await message(
+    t(
+      `Ein KI-Assistent möchte entschlüsselt anzeigen:\n\n${names.join('\n')}\n\nDie Werte sind dann auf dem Bildschirm lesbar. Der Assistent erhält sie nicht.`,
+      `An AI assistant wants to show decoded:\n\n${names.join('\n')}\n\nThe values can then be read on the screen. The assistant does not get them.`,
+    ),
+    { title: t('Secret anzeigen', 'Show Secret'), kind: 'warning', buttons: { ok: show, cancel: CANCEL } },
+  );
+  return result === show || result === 'Ok';
+}
+
 /** The states of cluster objects from before they were changed. */
 export async function askBackups(count: number): Promise<'delete' | 'keep' | 'cancel'> {
   const remove = t('Löschen', 'Delete');

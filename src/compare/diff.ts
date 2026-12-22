@@ -52,8 +52,8 @@ export function tabSource(tab: FileTab & { kind: 'document' }, readOnly: boolean
 }
 
 /** A text made for the comparison. Changes to it would lead nowhere. */
-export function snapshotSource(title: string, text: string): CompareSource {
-  return { title, model: monaco.editor.createModel(text, 'yaml'), ownedByComparison: true, readOnly: true };
+export function snapshotSource(title: string, text: string, language: string): CompareSource {
+  return { title, model: monaco.editor.createModel(text, language), ownedByComparison: true, readOnly: true };
 }
 
 export async function clipboardSource(): Promise<CompareSource | undefined> {

@@ -27,8 +27,18 @@ import { t } from '../core/i18n';
 import { isLogRef, manifestText } from '../kube/kube-text';
 import type { Logs } from '../logs/logs';
 import { modelText } from '../core/monaco-setup';
-import { hasUnsavedText, type DocumentTab } from '../core/tabs';
+import { hasUnsavedText, type DocumentTab, type FileTab } from '../core/tabs';
 import { isLocked } from '../kube/kube-state';
+import { detectLanguage } from '../languages/detect';
+import { call } from '../platform/backend';
+
+/** A text that is in no tab. */
+interface LooseText {
+  readonly kind: 'text';
+  readonly title: string;
+  readonly text: string;
+}
+export type Compared = FileTab | LooseText;
 
 /** Monaco computes no differences beyond this size. */
 const MAX_COMPARE_LENGTH = 50 * 1024 * 1024;
@@ -50,6 +60,8 @@ export function createComparing(app: App, parts: {
   const { editor, statusBar, tabs, updateStatus } = app;
   const { dialog: compareDialog, logs, documents, hexView, formatOptions } = parts;
   let comparison: Comparison | undefined;
+  /** Somebody waits for the comparison to be closed. */
+  let waiting: string | undefined;
 
   async function formatComparison(): Promise<void> {
     if (!comparison) return;
@@ -60,15 +72,20 @@ export function createComparing(app: App, parts: {
   async function compareTabs(): Promise<void> {
     if (tabs.all.length < 2) return statusBar.info(t('Zum Vergleichen werden zwei offene Tabs benötigt.', 'Comparing needs two open tabs.'));
     const picked = await pickTabs(tabs.all, tabs.active);
-    if (!picked) return;
-    const [left, right] = picked;
-    if (left.kind === 'document' && right.kind === 'document') return openComparison(...(await textSources(left, right)));
+    if (picked) await compareWith(...picked);
+  }
+
+  /** Returns false when the two cannot be compared. The token is released once the comparison is closed. */
+  async function compareWith(left: Compared, right: Compared, token?: string): Promise<boolean> {
+    if (left.kind !== 'hex' && right.kind !== 'hex') return openComparison(...(await textSources(left, right)), token);
     // As soon as one side is binary, both are compared byte by byte.
-    const [leftBytes, rightBytes] = [documents.contentBytes(left), documents.contentBytes(right)];
+    const bytes = (side: Compared) => (side.kind === 'text' ? new TextEncoder().encode(side.text) : documents.contentBytes(side));
+    const [leftBytes, rightBytes] = [bytes(left), bytes(right)];
     if (Math.max(leftBytes.length, rightBytes.length) > MAX_HEX_COMPARE_BYTES) {
-      return statusBar.info(t('Binärdateien lassen sich nur bis 10 MB vergleichen.', 'Binary files can only be compared up to 10 MB.'));
+      statusBar.info(t('Binärdateien lassen sich nur bis 10 MB vergleichen.', 'Binary files can only be compared up to 10 MB.'));
+      return false;
     }
-    openComparison(hexSource(left.title, leftBytes), hexSource(right.title, rightBytes));
+    return openComparison(hexSource(left.title, leftBytes), hexSource(right.title, rightBytes), token);
   }
 
   async function compareClipboard(): Promise<void> {
@@ -79,25 +96,33 @@ export function createComparing(app: App, parts: {
     openComparison(lend(tab), clipboard);
   }
 
-  async function textSources(left: DocumentTab, right: DocumentTab): Promise<[CompareSource, CompareSource]> {
-    // An object of a cluster only shows its content, so a manifest beside it is brought into the same form.
-    const content = async (tab: DocumentTab, other: DocumentTab) => (other.origin && !isLogRef(other.origin) && other.origin.key === undefined && !tab.origin ? manifestText(modelText(tab.model)) : undefined);
-    const texts = [await content(left, right), await content(right, left)];
-    const source = (tab: DocumentTab, text: string | undefined) =>
-      text === undefined ? lend(tab) : snapshotSource(t(`${tab.title} (Inhalt)`, `${tab.title} (content)`), text);
-    return [source(left, texts[0]), source(right, texts[1])];
+  async function textSources(left: DocumentTab | LooseText, right: DocumentTab | LooseText): Promise<[CompareSource, CompareSource]> {
+    const source = async (side: DocumentTab | LooseText, other: DocumentTab | LooseText) => {
+      const origin = side.kind === 'document' ? side.origin : undefined;
+      const beside = other.kind === 'document' ? other.origin : undefined;
+      // An object of a cluster only shows its content, so a manifest beside it is brought into the same form.
+      if (beside && !isLogRef(beside) && beside.key === undefined && !origin) {
+        const content = await manifestText(side.kind === 'text' ? side.text : modelText(side.model));
+        if (content !== undefined) return snapshotSource(t(`${side.title} (Inhalt)`, `${side.title} (content)`), content, 'yaml');
+      }
+      if (side.kind === 'document') return lend(side);
+      return snapshotSource(side.title, side.text, other.kind === 'document' ? other.model.getLanguageId() : detectLanguage(side.text));
+    };
+    return [await source(left, right), await source(right, left)];
   }
 
   function lend(tab: DocumentTab): CompareSource {
     return tabSource(tab, isLocked(tab) || logs.shouldFollow(tab));
   }
 
-  function openComparison(left: CompareSource, right: CompareSource): void {
+  function openComparison(left: CompareSource, right: CompareSource, token?: string): boolean {
     if ([left, right].some(({ model }) => model.getValueLength() > MAX_COMPARE_LENGTH)) {
       for (const source of [left, right]) if (source.ownedByComparison) source.model.dispose();
-      return statusBar.info(t('Vergleichen ist nur bis 50 MB je Seite möglich.', 'Comparing is only possible up to 50 MB per side.'));
+      statusBar.info(t('Vergleichen ist nur bis 50 MB je Seite möglich.', 'Comparing is only possible up to 50 MB per side.'));
+      return false;
     }
     comparison = new Comparison(left, right);
+    waiting = token;
     for (const { model, ownedByComparison } of comparison.sources) {
       // Quitting has to know about text that exists in the comparison only.
       if (ownedByComparison) model.onDidChangeContent(() => tabs.render());
@@ -108,6 +133,7 @@ export function createComparing(app: App, parts: {
     statusBar.showComparison(undefined);
     compareDialog.show(comparison);
     updateStatus();
+    return true;
   }
 
   /** Returns false when the user wants to keep the comparison. */
@@ -122,6 +148,9 @@ export function createComparing(app: App, parts: {
     comparison = undefined;
     compareDialog.hide();
     closing.dispose();
+    // Lets `nabuedit --diff --wait` return.
+    if (waiting) void call('release_waiters', { path: waiting });
+    waiting = undefined;
     document.body.append(document.getElementById('statusbar')!);
     for (const part of PAGE) part.inert = false;
     statusBar.clear();
@@ -144,7 +173,7 @@ export function createComparing(app: App, parts: {
     get current() {
       return comparison;
     },
-    formatComparison, compareTabs, compareClipboard, openComparison, closeComparison, saveCompared,
+    formatComparison, compareTabs, compareWith, compareClipboard, openComparison, closeComparison, saveCompared,
   };
 }
 

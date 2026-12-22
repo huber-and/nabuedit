@@ -3,12 +3,25 @@
 
 == Opening a file from outside
 
-The backend keeps the paths until the page asks for them, because a file may arrive before the page has loaded.
+The backend keeps the requests until the page asks for them, because a file may arrive before the page has loaded.
 
 [plantuml, open_file, svg]
 ....
 include::example$open_file.puml[]
 ....
+
+== Showing something for an assistant or the terminal
+
+The system can only hand files to a running app. A comparison, a line or a time travels in a small request file, which takes
+the same way and is deleted as soon as the backend has read it. That is also how the other side knows that the app has it.
+
+[plantuml, show_request, svg]
+....
+include::example$show_request.puml[]
+....
+
+A file that is open already is read again if another program has changed it, since that was often the assistant itself. Own
+changes stay. `nabuedit --diff --wait` returns once the page releases the token of the comparison.
 
 == Saving
 

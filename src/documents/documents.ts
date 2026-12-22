@@ -1,4 +1,21 @@
-import { call } from '../platform/backend';
+/*
+ * Copyright 2026 Andreas Huber
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * @author Andreas Huber
+ */
+
 import { errorText, type App } from '../core/app';
 import type { Comparing } from '../compare/comparing';
 import { confirmCloseTab, confirmDiscard } from '../ui/dialogs';
@@ -35,11 +52,12 @@ export function createDocuments(app: App, parts: {
   const conversions = createConversions(app, { textActions: parts.textActions, saving, reloading });
   const { saveTab } = saving;
 
-  async function openPath(path: string): Promise<void> {
+  async function openPath(path: string): Promise<FileTab> {
     const existing = tabs.all.find((tab) => tab.path === path);
     if (existing) {
       tabs.activate(existing);
-      return rememberFile(path);
+      rememberFile(path);
+      return existing;
     }
     const file = await loadFile(path);
     const replaced = tabs.active;
@@ -61,6 +79,7 @@ export function createDocuments(app: App, parts: {
       statusBar.info(t('Die Datei ist nicht UTF-8 und wird als Windows-1252 gelesen. Die Kodierung lässt sich hier unten ändern.', 'The file is not UTF-8 and is read as Windows-1252. You can change the encoding down here.'));
     }
     if (decoded?.mixedEol) statusBar.info(t('Gemischte Zeilenenden werden beim Sichern vereinheitlicht.', 'Mixed line endings will be unified on save.'));
+    return opened;
   }
 
   /** The empty tab of the start makes room for what was opened. */
@@ -77,8 +96,8 @@ export function createDocuments(app: App, parts: {
 
   async function openRecent(path: string): Promise<void> {
     if (document.querySelector('dialog[open]')) return;
-    if (await parts.recentFiles().allow(path)) return openPath(path);
-    statusBar.error(t(`Die Datei gibt es nicht mehr: ${path}`, `The file no longer exists: ${path}`));
+    if (await parts.recentFiles().allow(path)) await openPath(path);
+    else statusBar.error(t(`Die Datei gibt es nicht mehr: ${path}`, `The file no longer exists: ${path}`));
   }
 
   async function openPaths(paths: string[]): Promise<void> {
@@ -93,11 +112,6 @@ export function createDocuments(app: App, parts: {
       }
     }
     if (problems.length) statusBar.error(`${t('Öffnen fehlgeschlagen.', 'Opening failed.')} ${problems.join(' ')}`);
-  }
-
-  /** Files handed over by the Finder, the Dock or the terminal command. */
-  async function openRequests(): Promise<void> {
-    await openPaths(await call('take_open_requests'));
   }
 
 
@@ -140,7 +154,7 @@ export function createDocuments(app: App, parts: {
     for (const tab of closing) if (!(await closeTab(tab))) return;
   }
 
-  return { ...reloading, ...saving, ...conversions, removeBlank, openPath, rememberFile, openRecent, openPaths, openRequests, mustConfirm, closeTab, closeTabs };
+  return { ...reloading, ...saving, ...conversions, removeBlank, openPath, rememberFile, openRecent, openPaths, mustConfirm, closeTab, closeTabs };
 }
 
 export type Documents = ReturnType<typeof createDocuments>;

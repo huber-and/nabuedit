@@ -35,6 +35,7 @@ import { askUpdateCheck, confirmDiscard } from './ui/dialogs';
 import { CompareDialog, describeFormatError } from './compare/diff';
 import { createDocumentView } from './core/document-view';
 import { createDocuments, type Documents } from './documents/documents';
+import { createOpenRequests } from './documents/open-requests';
 import type { FormatError, FormatOptions } from './format/format';
 import { HexView } from './hex/hex-view';
 import { t } from './core/i18n';
@@ -186,7 +187,8 @@ const documents: Documents = createDocuments(app, {
 });
 const comparing = createComparing(app, { dialog: compareDialog, logs, documents, hexView, formatOptions });
 const kubeEdit = createKubeEdit(app, { kube, documents, view, bar: byId('clusterbar') });
-const kubeTabs = createKubeTabs(app, kube, documents);
+const kubeTabs = createKubeTabs(app, kube, documents, logs);
+const openRequests = createOpenRequests(app, { documents, comparing, kubeTabs, logs });
 const appearance = createAppearance(app, { compareDialog, hexView, view, logs });
 const settingsFlow = createSettingsFlow(app, {
   appearance, sortFormats, recentFiles: () => recentFiles,
@@ -376,8 +378,8 @@ await appWindow.onFocusChanged(({ payload: focused }) => {
   if (focused) void documents.checkFiles();
 });
 window.setInterval(() => void documents.checkFiles(), CHECK_INTERVAL_MS);
-await listen('open-requests', () => void documents.openRequests());
-await documents.openRequests();
+await listen('open-requests', () => void openRequests.handle());
+await openRequests.handle();
 if (app.settings.updateCheck === 'ask') app.remember({ updateCheck: (await askUpdateCheck()) ? 'on' : 'off' });
 if (app.settings.updateCheck === 'on') void updates.offerAtStart(nothingOpen).catch(reportError);
 
