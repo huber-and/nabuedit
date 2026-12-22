@@ -17,7 +17,9 @@
  */
 
 // Runs the whole page in a simulated browser, with the stand-in for the backend that `npm run dev` uses.
+import { emit } from '@tauri-apps/api/event';
 import html from '../../index.html?raw';
+import type { OpenRequest } from '../../src/platform/backend';
 
 /** What jsdom lacks. Nothing is laid out there, so elements get a fixed size. */
 class NoObserver {
@@ -64,6 +66,9 @@ const { monaco } = await import('../../src/core/monaco-setup');
 
 interface Mock {
   files: Map<string, Uint8Array>;
+  openRequests: OpenRequest[];
+  released: string[];
+  tails: number[];
   modified: Map<string, number>;
   clipboard: string;
   answers: unknown[];
@@ -101,6 +106,13 @@ export async function open(...paths: string[]): Promise<void> {
   await run('open');
 }
 
+/** Asks from outside, as the terminal command or an assistant does. */
+export async function request(...requests: OpenRequest[]): Promise<void> {
+  mock.openRequests.push(...requests);
+  await emit('open-requests');
+  await settle(150);
+}
+
 /** Types at the end of the active text. */
 export function type(text: string): void {
   const model = editor.getModel()!;
@@ -134,5 +146,6 @@ export async function reset(): Promise<void> {
   mock.files.clear();
   mock.modified.clear();
   mock.backups = [];
+  mock.released = [];
 }
 const shownText = () => editor.getModel()?.getValue();

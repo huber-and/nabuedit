@@ -23,7 +23,7 @@ import type { DocumentTab } from '../core/tabs';
 import { monaco } from '../core/monaco-setup';
 import type { LogFilter } from './log-filter';
 import { createLogFormatter, type LogFormat } from './log-format';
-import { boundText, stampOf } from './log-time';
+import { boundText, parseBound, stampOf, timeRange } from './log-time';
 import { FilteredView, NO_FILTER, toLogFilter, type FilterBar, type FilterInput } from './log-view';
 import { isLog } from './log-state';
 
@@ -137,10 +137,54 @@ export function createLogLens(app: App, view: DocumentView, filterBar: FilterBar
     let stamp = stampOf(tab.model.getLineContent(line));
     while (!stamp && line > stop) stamp = stampOf(tab.model.getLineContent(--line));
     if (!stamp) return statusBar.info(t('In dieser Zeile steht keine Zeit.', 'This line has no time.'));
-    const input = { ...(tab.filter ? filterBar.input : NO_FILTER), [edge]: boundText(stamp) };
+    showFilter(tab, { ...(tab.filter ? filterBar.input : NO_FILTER), [edge]: boundText(stamp) });
+  }
+
+  /** Filters the active tab and shows in the bar how. */
+  function showFilter(tab: DocumentTab, input: FilterInput): void {
     tab.filter = { input };
     filterBar.show(tab);
     buildView(tab);
+  }
+
+  /** Goes to a line of the complete text in the active tab, or to the next one that is shown. */
+  async function goToLine(tab: DocumentTab, line: number): Promise<void> {
+    // A log that was just opened folds its traces and then goes to its end.
+    if (tab.tracesFolded) await foldTraces(true);
+    if (tab !== tabs.active) return;
+    const lineNumber = tab.lens?.view.lineOf(line) ?? Math.min(Math.max(1, line), tab.model.getLineCount());
+    editor.setPosition({ lineNumber, column: 1 });
+    editor.revealLineInCenter(lineNumber);
+  }
+
+  /** Goes to the first entry of the active tab at or after a time, written as in the filter. */
+  async function goToTime(tab: DocumentTab, time: string): Promise<void> {
+    let isLater: ((line: string) => boolean) | undefined;
+    try {
+      isLater = timeRange(parseBound(time), undefined);
+    } catch (error) {
+      return statusBar.error(errorText(error));
+    }
+    if (!isLater) return;
+    const { model } = tab;
+    let first: number | undefined;
+    let last: number | undefined;
+    let wasLater = true;
+    for (let line = 1; line <= model.getLineCount(); line++) {
+      const text = model.getLineContent(line);
+      if (!stampOf(text)) continue;
+      first ??= line;
+      last = line;
+      const later = isLater(text);
+      // A log of several days can begin after a time of day and still reach it on the next one.
+      if (later && !wasLater) return goToLine(tab, line);
+      wasLater = later;
+    }
+    if (first === undefined || last === undefined) return statusBar.info(t('In diesem Log stehen keine Zeiten.', 'This log has no times.'));
+    await goToLine(tab, wasLater ? first : last);
+    // The very first entry may have been written at that time.
+    if (wasLater && timeRange(undefined, parseBound(time))!(model.getLineContent(first))) return;
+    statusBar.info(wasLater ? t(`Das Log beginnt erst nach ${time}.`, `The log only begins after ${time}.`) : t(`Das Log endet vor ${time}.`, `The log ends before ${time}.`));
   }
 
   /** Returns to the complete text, at the line the cursor was on. */
@@ -201,7 +245,7 @@ export function createLogLens(app: App, view: DocumentView, filterBar: FilterBar
     if (tab.tracesFolded) void foldNewTraces(shownBefore).then(() => atEnd && tab === tabs.active && scrollToEnd());
   }
 
-  return { applyFilter, buildView, refreshView, toggleFilter, filterAtCursor, closeFilter, replaceContent, appendLines };
+  return { applyFilter, buildView, refreshView, toggleFilter, filterAtCursor, showFilter, goToLine, goToTime, closeFilter, replaceContent, appendLines };
 }
 
 export type LogLens = ReturnType<typeof createLogLens>;

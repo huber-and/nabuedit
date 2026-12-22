@@ -22,7 +22,9 @@ mod kube_backups;
 mod kube_logs;
 #[cfg(target_os = "macos")]
 mod macos_quit;
+mod mcp;
 mod recent;
+mod requests;
 mod save;
 mod sort_formats;
 
@@ -34,26 +36,28 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_fs::FsExt;
 
+use requests::OpenRequest;
+
 /// Mirrors whether quitting needs a question, about unsaved text or backups. Only the macOS quit handler reads it.
 static UNSAVED: AtomicBool = AtomicBool::new(false);
 
-/// Files the system asked the app to open and the page has not fetched yet.
+/// What the app was asked to show and the page has not fetched yet.
 #[derive(Default)]
-struct OpenRequests(Mutex<Vec<PathBuf>>);
+struct OpenRequests(Mutex<Vec<OpenRequest>>);
 
 #[tauri::command]
 fn set_unsaved(unsaved: bool) {
     UNSAVED.store(unsaved, Ordering::Relaxed);
 }
 
-/// Hands over the requested files and lets the page access exactly these.
+/// Hands over the requests and lets the page access exactly the files they name.
 #[tauri::command]
-fn take_open_requests(app: AppHandle, requests: State<OpenRequests>) -> Vec<PathBuf> {
-    let paths = std::mem::take(&mut *requests.0.lock().unwrap());
-    for path in &paths {
+fn take_open_requests(app: AppHandle, requests: State<OpenRequests>) -> Vec<OpenRequest> {
+    let requests = std::mem::take(&mut *requests.0.lock().unwrap());
+    for path in requests.iter().flat_map(OpenRequest::paths) {
         let _ = app.fs_scope().allow_file(path);
     }
-    paths
+    requests
 }
 
 #[tauri::command]
@@ -82,7 +86,12 @@ fn restart(app: AppHandle) {
 }
 
 fn request_open(app: &AppHandle, paths: Vec<PathBuf>) {
-    app.state::<OpenRequests>().0.lock().unwrap().extend(paths);
+    let requests = paths.into_iter().filter_map(requests::resolve);
+    app.state::<OpenRequests>()
+        .0
+        .lock()
+        .unwrap()
+        .extend(requests);
     let _ = app.emit("open-requests", ());
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
@@ -101,8 +110,10 @@ fn files_in(args: &[String], cwd: &std::path::Path) -> Vec<PathBuf> {
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    if args.next().as_deref() == Some("--cli") {
-        std::process::exit(cli::run(args));
+    match args.next().as_deref() {
+        Some("--cli") => std::process::exit(cli::run(args)),
+        Some("--mcp") => std::process::exit(mcp::run()),
+        _ => (),
     }
 
     let builder = tauri::Builder::default();
@@ -150,6 +161,7 @@ fn main() {
         ])
         .setup(|app| {
             cli::announce_app();
+            requests::clean_up();
             #[cfg(target_os = "macos")]
             macos_quit::install(app.handle());
             #[cfg(not(target_os = "macos"))]

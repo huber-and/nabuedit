@@ -15,6 +15,8 @@ A slim text editor for macOS and Windows. It does a few things well:
 - **Logs.** Filter by level, text or time range (`10:15`, `2026-12-17 10:15`, `-15m`, or from the line at the cursor),
   with stack traces kept whole, fold all stack
   traces at once, and follow a growing file. German Java level names are understood too.
+- **AI assistants.** Let Claude Desktop, VS Code or another MCP client show you a comparison, a file, a log at a point in
+  time, or an object of a cluster. They show, but do not get to read.
 - **Hex.** View and edit any file as bytes, and switch a text between both forms.
 - **Forget.** Text lives in memory only. There is no autosave, no session restore, no telemetry.
   Files are written only when you save, apart from backups of changed cluster objects. The only network access is the update
@@ -80,6 +82,43 @@ exec /Applications/NabuEdit.app/Contents/MacOS/nabuedit --cli "$@"
 
 `nabuedit file.yaml` opens a file. With `--wait` the command returns once the file's tab is closed, so
 `KUBE_EDITOR="nabuedit --wait" kubectl edit …` works.
+
+`nabuedit --diff left.yaml right.yaml` compares two files. With `--wait` it returns once the comparison is closed.
+
+## From an AI assistant
+
+NabuEdit brings a server for the [Model Context Protocol](https://modelcontextprotocol.io). It is the app itself, started
+by the assistant with `--mcp`; it talks over the standard input and output and opens no port. For Claude Desktop, choose
+*Settings › Developer › Edit Config*, add this and restart Claude:
+
+```json
+{
+  "mcpServers": {
+    "nabuedit": {
+      "command": "/Applications/NabuEdit.app/Contents/MacOS/nabuedit",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
+
+On Windows the command is `C:\\Users\\<you>\\AppData\\Local\\NabuEdit\\nabuedit.exe`, unless you installed it elsewhere. Other
+clients take the same command and argument. Then ask, for example, *“Compare the ConfigMap app in test and prod”* or
+*“Show me the log of the deployment shop at 10:15”*.
+
+| Tool | What it does |
+|---|---|
+| `compare` | Compares two of: a local file, a text of the assistant, a ConfigMap or Secret |
+| `open` | Opens a local file, a ConfigMap or a Secret, also at a line |
+| `show_log` | Shows a log file, or the log of a pod or deployment, at a point in time or filtered by time, level and text |
+| `list_kubernetes` | Tells the assistant names from your clusters, so that it can say what to show |
+
+- The assistant gets no content: no text of a file, no log, no value of a ConfigMap or Secret. From a cluster it gets names,
+  the state of pods, the labels a deployment selects its pods by, and the keys of objects.
+- NabuEdit asks before it reads a Secret for an assistant. Nothing is ever written to a cluster this way.
+- A text of the assistant is read-only. The arrows copy differences from it into the file beside it, and you decide whether to save.
+- With a point in time, up to 200,000 lines of a pod's log are read instead of 5000, which can take a moment.
+- Times are compared as the log writes them. Without a date, the first day that fits is taken.
 
 ## Settings
 

@@ -14,7 +14,8 @@ include::example$containers.puml[]
 
 | *Page* | TypeScript, Monaco Editor, Vite | The whole user interface and all work on text.
 | *Backend* | Rust, Tauri 2 | Window, native menu, dialogs, files, recent files, updates, files handed over by the system.
-| *Terminal command* | Rust, the same executable with `--cli` | Hands files to the app and waits for them.
+| *Terminal command* | Rust, the same executable with `--cli` | Hands files and comparisons to the app and waits for them.
+| *MCP server* | Rust, the same executable with `--mcp` | Takes requests of an AI assistant and hands them to the app. Lists names from clusters.
 |===
 
 == Level 2: The page
@@ -38,7 +39,7 @@ and the commands for editing, the view and the app (`app-commands.ts`).
 (`dialogs.ts`), the building block for modal dialogs (`modal.ts`), the page helpers (`dom.ts`) and the tree.
 | `platform/` | Everything that talks to the backend: the typed table of its commands (`backend.ts`), fonts and updates.
 | `documents/` | Open and close files (`documents.ts`), save (`saving.ts`), reload and notice changes (`reloading.ts`),
-switch between text and bytes and change the encoding (`conversions.ts`), read and write files, decode text, follow
+switch between text and bytes and change the encoding (`conversions.ts`), show what is asked for from outside (`open-requests.ts`), read and write files, decode text, follow
 a file, recent files.
 | `languages/` | Tell the language of a file from its name and text, and the extra languages for Monaco: TOML, properties, AsciiDoc, logs, JSONC, JSON5, Helm templates and CSV with a colour per column.
 | `format/` | Format, minify, convert and change text, and align the columns of CSV and TSV (`columns.ts`).
@@ -80,6 +81,8 @@ still have to be checked in a browser. The stand-in serves the same typed table 
 | `kube_backups.rs` | Keeps the objects from before a change until the user has them deleted.
 | `sort_formats.rs` | Lists the own sort formats and opens their folder.
 | `cli.rs` | The terminal command, and the lock and marker files it uses to wait.
+| `requests.rs` | What the app is asked to show from outside, and the file that carries it to the running app.
+| `mcp.rs` | The tools for AI assistants. Checks what they name and completes it, for example with the container of a pod.
 | `macos_quit.rs` | Asks about unsaved text when macOS ends the app from the Dock or at logout, which Tauri does not
 report (https://github.com/tauri-apps/tauri/issues/9198[tauri#9198]).
 |===

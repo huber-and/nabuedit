@@ -24,9 +24,12 @@ import { pickKubeObjects } from './kube-picker';
 import { isLogRef, sameObject, titleOf } from './kube-text';
 import { detectLanguage, languageFromFileName } from '../languages/detect';
 import { hasUnsavedText, type DocumentTab } from '../core/tabs';
+import type { Logs } from '../logs/logs';
+
+type Loaded = ReadonlyArray<{ readonly ref: KubeSource; readonly content: KubeContent }>;
 
 /** Opens objects of a cluster, single entries of them, and logs of pods as tabs. */
-export function createKubeTabs(app: App, kube: Kube, documents: Documents) {
+export function createKubeTabs(app: App, kube: Kube, documents: Documents, logs: Logs) {
   const { statusBar, tabs } = app;
   let reading = false;
 
@@ -47,24 +50,38 @@ export function createKubeTabs(app: App, kube: Kube, documents: Documents) {
     if (config.contexts.length === 0) return statusBar.error(t('Die kubeconfig enthält keinen Kontext.', 'The kubeconfig contains no context.'));
     // Another dialog or a comparison may have been opened meanwhile.
     if (document.querySelector('dialog[open]')) return;
-    const load = (refs: KubeSource[]) => Promise.all(refs.map(async (ref) => ({ ref, content: await kube.read(ref) })));
     const loaded = await pickKubeObjects(kube, config, load);
-    if (!loaded) return;
+    if (loaded) show(loaded);
+  }
+
+  /** Opens what is known by name. Of a log at least the given number of lines. */
+  async function openRefs(refs: KubeSource[], lines?: number): Promise<DocumentTab[]> {
+    return show(await load(refs, lines), lines !== undefined);
+  }
+
+  function load(refs: KubeSource[], lines?: number): Promise<Loaded> {
+    return Promise.all(refs.map(async (ref) => ({ ref, content: await kube.read(ref, lines) })));
+  }
+
+  function show(loaded: Loaded, longer = false): DocumentTab[] {
     const replaced = tabs.active;
     const opened = loaded.map(({ ref, content }) => {
       const existing = tabs.all.find((tab) => tab.kind === 'document' && tab.origin && sameObject(tab.origin, ref));
       if (existing?.kind !== 'document') return openObject(ref, content);
       // Changes that are not written yet stay.
-      // A followed log is up to date, and goes on from where it is.
+      // A followed log is up to date, and goes on from where it is. For more lines it has to begin again.
+      if (longer) logs.stopFollowing(existing);
       if (!hasUnsavedText(existing) && !existing.follower) documents.showObject(existing, content);
       return existing;
     });
     // Of several, the first: comparing then suggests it and the one beside it.
     tabs.activate(opened[0]!);
     documents.removeBlank(replaced);
+    if (longer) logs.applyLogSwitches(opened[0]!);
+    return opened;
   }
 
-  return { openKube };
+  return { openKube, openRefs };
 }
 
 export type KubeTabs = ReturnType<typeof createKubeTabs>;

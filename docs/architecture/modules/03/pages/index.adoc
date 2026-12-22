@@ -15,7 +15,9 @@ the config folder of the app.
 | *Clipboard* | in | Text for the comparison. Copy and paste are handled by the WebView.
 | *Finder, Explorer* | in | Files to open, through the file association of the system.
 | *Terminal* | both | `nabuedit --cli [--wait] files`. With `--wait` the command returns once the tabs are closed, so
-NabuEdit can serve as `KUBE_EDITOR`.
+NabuEdit can serve as `KUBE_EDITOR`. `--diff` compares two files.
+| *AI assistant* | both | In come requests to show files, texts, objects and logs, over the Model Context Protocol on the standard
+input and output. Out go only names from clusters, see xref:09:015_assistants.adoc[ADR-NABUEDIT-015].
 | *GitHub Releases* | in | `latest.json` and the signed update, only if the user agreed to the check.
 | *kubectl* | in | Contexts, namespaces, names and the content of ConfigMaps and Secrets, and logs of pods, only when the user opens them. Out go single entries that the user has changed and confirmed.
 kubectl reads the kubeconfig and talks to the cluster.

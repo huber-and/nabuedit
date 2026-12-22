@@ -383,7 +383,7 @@ fn config_paths(configured: &str) -> Result<OsString, String> {
     env::join_paths(paths).map_err(|error| error.to_string())
 }
 
-fn expand_home(path: &str) -> PathBuf {
+pub fn expand_home(path: &str) -> PathBuf {
     match (path.strip_prefix("~/"), env::home_dir()) {
         (Some(rest), Some(home)) => home.join(rest),
         _ => path.into(),

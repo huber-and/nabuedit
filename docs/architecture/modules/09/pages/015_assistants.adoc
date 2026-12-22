@@ -1,0 +1,80 @@
+[[adr-nabuedit-015]]
+= ADR-NABUEDIT-015: Assistants Show, They Do Not Read
+
+* *Status:* ✅ Accepted
+* *Date:* 2026-12-22
+* *Context:* AI assistants propose changes and talk about logs and configurations that the user would like to see.
+
+== Context and Problem Statement
+
+An assistant can describe a difference or an error in a log, but the user wants to look at it, in an editor made for that. An
+assistant such as Claude Desktop has no shell and cannot run the terminal command. At the same time, NabuEdit is where secrets
+are looked at, and an assistant passes on what it reads to its provider.
+
+== Decision
+
+The executable is also a server for the *Model Context Protocol*, started by the client with `--mcp`, over the standard input
+and output. Its tools `compare`, `open` and `show_log` *only show*. No content of files, logs or objects goes back, and neither
+does what the user does with it.
+
+The one exception is `list_kubernetes`. It returns *names from clusters*, the state of pods and the keys of objects, because an
+assistant has to name what it wants to show. It runs `kubectl` with the paths from the settings, so it sees what the app sees.
+
+The user's choice is the permission elsewhere (xref:004_file_access.adoc[ADR-NABUEDIT-004]). Here the assistant chooses, so
+the app *asks before it reads a Secret*. A path named by an assistant gives the page access to that file, but not the
+assistant. *Nothing is written* for an assistant, neither to files nor to clusters.
+
+Requests reach the running app as a *file in the temporary folder*, handed over by the system like any other file. Only files in
+that folder count as requests. They are readable only by the user and deleted once they are read.
+
+The protocol comes from its official library `rmcp`.
+
+== Justification
+
+Showing is what an editor adds to an assistant; reading files it can do by itself, if the user lets it. As long as nothing goes
+back, the user can keep secrets open in the app next to an assistant.
+
+The way through a file works the same on macOS and Windows, whether the app runs or not, and needs no port that others could
+reach. The protocol changed its connection setup in 2026, and clients of both generations are in use. The library speaks both.
+
+== Alternatives
+
+[cols="1,2,2"]
+|===
+| Alternative | For it | Against it
+
+| *Only the terminal command*
+| Least code. `--diff` exists as well
+| Out of reach for assistants without a shell, and no way to say a time or an object
+
+| *Return the text the user has edited*
+| The assistant could go on with it
+| Content would go back. The user can save the file and say so
+
+| *A server inside the running app*
+| Could answer what is shown
+| Needs a port or a socket and a way to tell who may use it
+
+| *Without `list_kubernetes`*
+| Nothing at all goes back
+| Without a shell, the assistant could not know the name of a pod
+
+| *An own implementation of the protocol*
+| No further packages
+| Two generations of it, and further ones to come
+|===
+
+== Consequences
+
+=== Positive
+
+* One more origin of requests, but the same tabs, comparison and log view
+* The time filter of logs works for files, pods and deployments alike
+
+=== Negative / Risks
+
+* An assistant can bring the window to the front and close a comparison to show another. Unsaved text in it is asked about
+* The assistant learns that a request was handed over, not whether it could be shown. The status bar tells the user
+* Names of objects can tell something as well, and they go to the provider of the assistant
+* A text of the assistant lies on the disk for a moment
+* The executable grows by the library

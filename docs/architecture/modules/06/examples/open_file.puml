@@ -10,7 +10,7 @@ Backend -> Backend : keep the path
 Backend -> Page : event open-requests
 Page -> Backend : take_open_requests
 Backend -> Backend : allow exactly these files
-Backend --> Page : paths
+Backend --> Page : requests with the paths
 Page -> Backend : read the file
 Page -> Page : detect encoding and language
 alt text
