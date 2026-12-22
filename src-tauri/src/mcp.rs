@@ -686,7 +686,9 @@ mod tests {
         })
         .contains("exactly one"));
         assert!(problem(path("x.txt")).contains("absolute"));
-        assert!(problem(path("/no/such/file")).contains("no such file"));
+        // What is absolute depends on the system.
+        let missing = env::temp_dir().join("nabuedit-no-such-file");
+        assert!(problem(path(missing.to_str().unwrap())).contains("no such file"));
         assert!(problem(text(&"x".repeat(MAX_TEXT + 1))).contains("too long"));
         let same = CompareInput {
             left: text("x"),
