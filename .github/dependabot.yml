@@ -27,6 +27,10 @@ updates:
     groups:
       docs:
         patterns: ["*"]
+    ignore:
+      # Needs Asciidoctor.js 4, which Antora does not bring yet. The line 0.x is kept up for Antora.
+      - dependency-name: "asciidoctor-kroki"
+        versions: [">=1"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
