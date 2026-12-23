@@ -118,6 +118,7 @@ const compareDialog = new CompareDialog(byId('compare') as HTMLDialogElement, by
     if (comparing.current) statusBar.showComparison(count);
   },
   onFormat: () => run('formatBoth'),
+  onSort: () => run('sortBoth'),
   onSave: () => run('save'),
   onClose: () => run('close'),
   onHint: (text) => statusBar.info(text),
@@ -185,7 +186,7 @@ const documents: Documents = createDocuments(app, {
   logs, textActions, hexView, view, kube, recentFiles: () => recentFiles, comparing: () => comparing,
   saved: sortFormats.saved,
 });
-const comparing = createComparing(app, { dialog: compareDialog, logs, documents, hexView, formatOptions });
+const comparing = createComparing(app, { dialog: compareDialog, logs, documents, hexView, formatOptions, sortOrders: sortFormats.orders });
 const kubeEdit = createKubeEdit(app, { kube, documents, view, bar: byId('clusterbar') });
 const kubeTabs = createKubeTabs(app, kube, documents, logs);
 const openRequests = createOpenRequests(app, { documents, comparing, kubeTabs, logs });

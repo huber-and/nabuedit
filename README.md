@@ -69,7 +69,7 @@ the code, the tests, the build and this documentation.
 | Settings | ⌘, | Ctrl+, |
 | Command palette | F1 | F1 |
 
-Tip: format both sides before comparing. The comparison has a button for it.
+Tip: format or sort both sides before comparing. The comparison has buttons for it.
 
 ## From the terminal
 
@@ -147,6 +147,9 @@ logs and folding their stack traces, the paths to `kubectl` and the kubeconfig, 
 - YAML to JSON drops comments, so the result opens in a new tab. YAML with anchors cannot be sorted.
 - *Sort Keys* sorts every level, *Sort Level at the Cursor* (also in the context menu) only the keys next to the one
   at the cursor. Both format the whole document.
+- In a comparison, *Sort both* sorts JSON and YAML by the same format, so that equal keys meet. It also sorts read-only
+  text, such as an object of a cluster or a text of an assistant. That does not touch the cluster and does not count as a
+  change; the reload button brings an object's original order back. A file of yours is changed like by any other edit and can be undone.
 - Sort formats decide the order of the keys, like the import order of a Java IDE. NabuEdit brings formats for
   Kubernetes, Docker Compose, GitHub Actions, OpenAPI, Helm `Chart.yaml` and `package.json`. They cover deeper
   levels too, for example `name` and `image` first in a container, and keep the order where it matters, such as the
@@ -171,7 +174,7 @@ logs and folding their stack traces, the paths to `kubectl` and the kubeconfig, 
   *Kubernetes → Cluster Backups …* restores an entry. On quitting the app asks whether to delete the backups.
 - A tab with a whole object from Kubernetes shows the data without names, labels and annotations, sorted by key. Values that are
   not text stay Base64. Without a path in the settings, `kubectl` is searched in the `PATH` and the usual folders.
-  Several kubeconfig files are separated as in `KUBECONFIG`. The tab cannot be changed or saved back; the
+  Several kubeconfig files are separated as in `KUBECONFIG`. The tab can be sorted, but not changed or saved back; the
   reload button reads the object again, and *Save As* turns it into a local file.
 - The JWT view does not check the signature.
 - The hex view overwrites by default; the button or the Insert key switches to inserting. Switching

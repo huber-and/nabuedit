@@ -23,12 +23,13 @@ import { canFormat, FormatError, minifyJson, type FormatOptions } from './format
 import { HexDocument } from '../hex/hex-document';
 import { t } from '../core/i18n';
 import { modelText, replaceText } from '../core/monaco-setup';
-import { findSortOrder, orderAt, type SortOrder } from '../sort/sort-orders';
+import { findSortOrder, type SortOrder } from '../sort/sort-orders';
 import { pickSortOrder } from '../sort/sort-picker';
-import type { DocumentTab } from '../core/tabs';
-import { isLocked } from '../kube/kube-state';
+import { canSort, describeOrders, sortText } from '../sort/sorting';
+import { currentVersion, type DocumentTab } from '../core/tabs';
+import { fileNameOf, isLocked } from '../kube/kube-state';
 import { decodeText } from '../documents/text-codec';
-import { decodeJwt, jsonToYaml, sortKeys, yamlToJson } from './transform';
+import { decodeJwt, jsonToYaml, yamlToJson } from './transform';
 import { toggleColumns } from './columns';
 
 /** Commands that change or convert the text of the active tab. */
@@ -38,8 +39,15 @@ export function createTextActions(app: App, formatOptions: () => FormatOptions, 
   /** The tab whose whole text a command may change, or a hint why not. */
   function editableDocument(): DocumentTab | undefined {
     const tab = tabs.active;
+    if (tab.kind === 'document' && isLocked(tab)) statusBar.info(t('Das Objekt aus dem Cluster ist schreibgeschützt.', 'The object from the cluster is read-only.'));
+    else return wholeDocument();
+    return undefined;
+  }
+
+  /** The tab if it shows its whole text, or a hint why not. It may be read-only: sorting only changes how it is shown. */
+  function wholeDocument(): DocumentTab | undefined {
+    const tab = tabs.active;
     if (tab.kind !== 'document') statusBar.info(t('Das geht nur in einem Text-Tab.', 'This only works in a text tab.'));
-    else if (isLocked(tab)) statusBar.info(t('Das Objekt aus dem Cluster ist schreibgeschützt.', 'The object from the cluster is read-only.'));
     else if (tab.lens?.filtered) statusBar.info(t('Bitte zuerst den Filter ausschalten.', 'Please turn the filter off first.'));
     else if (tab.lens) statusBar.info(t('Bitte zuerst die lesbare Ansicht ausschalten.', 'Please turn the readable view off first.'));
     else if (tab.follower) statusBar.info(t('Bitte zuerst das Mitlesen beenden.', 'Please stop following first.'));
@@ -76,38 +84,34 @@ export function createTextActions(app: App, formatOptions: () => FormatOptions, 
 
   /**
    * Sorts every level, or only the one at the given position. Without a chosen order, the first level
-   * follows the one that fits the document.
+   * follows the one that fits the document. An object from a cluster still counts as unchanged afterwards.
    */
   async function sortActive({ position, chosen }: { position?: { lineNumber: number; column: number }; chosen?: SortOrder } = {}): Promise<void> {
-    const tab = editableDocument();
+    const tab = wholeDocument();
     if (!tab) return;
     try {
       const version = tab.model.getVersionId();
-      const fileName = tab.path?.split(/[\\/]/).pop() ?? '';
-      const used = new Set<string>();
-      const sorted = await sortKeys(tab.model.getLanguageId() as LanguageId, modelText(tab.model), formatOptions(), {
-        order: (keys) => {
-          const order = chosen ?? findSortOrder(sortOrders(), keys, fileName);
-          if (!order) return () => [];
-          used.add(order.name);
-          return (path) => orderAt(order, path);
-        },
-        at: position && { line: position.lineNumber, column: position.column },
-      });
+      const { text, orders } = await sortText(
+        tab.model.getLanguageId() as LanguageId, modelText(tab.model), formatOptions(),
+        (keys) => chosen ?? findSortOrder(sortOrders(), keys, fileNameOf(tab)),
+        position && { line: position.lineNumber, column: position.column },
+      );
       if (tab.model.isDisposed() || tab.model.getVersionId() !== version) return;
       const viewState = tab === tabs.active ? editor.saveViewState() : null;
-      replaceText(tab.model, sorted);
+      replaceText(tab.model, text);
+      if (isLocked(tab)) tabs.markSaved(tab, currentVersion(tab));
       editor.restoreViewState(viewState);
-      if (used.size) statusBar.info(`${t('Sortierung', 'Sort order')}: ${[...used].join(', ')}`);
+      const used = describeOrders(orders);
+      if (used) statusBar.info(used);
     } catch (error) {
       reportFormatError(error);
     }
   }
 
   async function sortBy(): Promise<void> {
-    const tab = editableDocument();
+    const tab = wholeDocument();
     if (!tab) return;
-    if (!['json', 'jsonc', 'yaml'].includes(tab.model.getLanguageId())) return statusBar.info(t('Sortieren ist nur für JSON und YAML verfügbar', 'Sorting is only available for JSON and YAML'));
+    if (!canSort(tab.model.getLanguageId())) return statusBar.info(t('Sortieren ist nur für JSON und YAML verfügbar', 'Sorting is only available for JSON and YAML'));
     const chosen = await pickSortOrder(sortOrders());
     if (chosen) await sortActive({ chosen });
     editor.focus();

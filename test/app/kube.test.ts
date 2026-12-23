@@ -101,7 +101,7 @@ test('can neither be changed nor simply saved', async () => {
   await openObjects(PROD_APP);
   const before = shown();
   const eol = editor.getModel()!.getEOL();
-  for (const command of ['sortKeys', 'sortKeysBy', 'sortLevel', 'minify', 'base64Encode', 'urlEncode', 'hex']) await run(command);
+  for (const command of ['convert', 'minify', 'base64Encode', 'urlEncode', 'hex']) await run(command);
   editor.focus();
   editor.trigger('keyboard', 'type', { text: 'x' });
   editor.trigger('keyboard', 'paste', { text: 'x' });
@@ -124,6 +124,36 @@ test('can neither be changed nor simply saved', async () => {
   await run('close');
   expect(titles()).toEqual(['*Untitled 1']);
   expect(document.querySelector<HTMLButtonElement>('#toolbar [data-command=save]')!.disabled).toBe(false);
+});
+
+test('is sorted for reading, still counts as unchanged, and comes back with Reload', async () => {
+  await openObjects(PROD_APP);
+  const before = shown();
+  expect(before.indexOf('kind:')).toBeLessThan(before.indexOf('data:'));
+  await run('sortKeysBy');
+  document.querySelector<HTMLSelectElement>('.sort-picker select')!.value = 'Alphabetical';
+  [...document.querySelectorAll<HTMLButtonElement>('dialog[open] button')].find((item) => item.textContent === 'Sort')!.click();
+  await settle(100);
+  expect(shown().indexOf('data:')).toBeLessThan(shown().indexOf('kind:'));
+  expect(editor.getRawOptions().readOnly).toBe(true);
+  expect(tab('app (prod / default)').classList.contains('dirty')).toBe(false);
+  await run('reload');
+  expect(shown()).toBe(before);
+});
+
+test('is sorted in a comparison, like the file beside it', async () => {
+  write('/d/a.yaml', 'kind: ConfigMap\ndata:\n  z: 1\n  level: INFO\n');
+  await openObjects(PROD_APP);
+  await open('/d/a.yaml');
+  await compareSuggested();
+  await run('sortBoth');
+  await settle(100);
+  const keys = (text: string) => text.split('\n').filter((line) => /^\w+:/.test(line)).map((line) => line.split(':')[0]);
+  expect(keys(compared().original.getValue())).toEqual(['data', 'kind']);
+  expect(keys(compared().modified.getValue())).toEqual(['data', 'kind']);
+  expect(compared().original.getValue()).toContain('  level: INFO\n  z: 1');
+  await run('close');
+  expect(tab('app (prod / default)').classList.contains('dirty')).toBe(false);
 });
 
 describe('single entries', () => {

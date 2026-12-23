@@ -50,5 +50,9 @@ export function compareCommands(comparing: Comparing, dialog: CompareDialog): Co
       id: 'formatBoth', label: t('Beide Seiten formatieren', 'Format Both Sides'), enabled: never, inComparison: ({ canFormat }) => canFormat,
       run: comparing.formatComparison, menu: { in: 'compare', group: 2, order: 20 },
     },
+    {
+      id: 'sortBoth', label: t('Beide Seiten sortieren (JSON, YAML)', 'Sort Both Sides (JSON, YAML)'), enabled: never, inComparison: ({ canSort }) => canSort,
+      run: comparing.sortComparison, menu: { in: 'compare', group: 2, order: 30 },
+    },
   ];
 }

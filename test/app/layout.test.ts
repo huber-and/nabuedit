@@ -31,7 +31,7 @@ test('builds the toolbar and the menus in the usual order', () => {
     'Edit: undo redo - find replace - format minify',
     'Convert: sortKeys sortKeysBy sortLevel newSortFormat convert - base64Encode base64Decode urlEncode urlDecode - jwtDecode',
     'Log: filter filterFrom filterTo readableLog foldTraces follow',
-    'Compare: compareTabs compareClipboard - nextDiff previousDiff - toggleLayout formatBoth',
+    'Compare: compareTabs compareClipboard - nextDiff previousDiff - toggleLayout formatBoth sortBoth',
     'Kubernetes: openKube - editEntry writeEntry - kubeBackups',
     'View: hex - toggleWrap alignColumns zoomIn zoomOut zoomReset - palette',
     'Window: nextTab previousTab',
