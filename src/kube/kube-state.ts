@@ -31,3 +31,8 @@ declare module '../core/tabs' {
 
 /** Whether the tab shows something from a cluster that cannot be changed now. */
 export const isLocked = (tab: DocumentTab) => tab.origin !== undefined && !tab.editing;
+
+/** The name that tells what kind of document it is. An entry of a cluster object is often named like a file. */
+export function fileNameOf(tab: DocumentTab): string {
+  return tab.path?.split(/[\\/]/).pop() ?? tab.origin?.key ?? '';
+}

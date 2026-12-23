@@ -18,7 +18,8 @@
 
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, test } from 'vitest';
-import { editor, message, mock, open, read, reset, run, select, settle, shown, tab, titles, type, write } from './start';
+import { editor, message, mock, open, read, request, reset, run, select, settle, shown, tab, titles, type, write } from './start';
+import { monaco } from '../../src/core/monaco-setup';
 
 beforeEach(reset);
 const isError = () => document.querySelector('.status-message')!.classList.contains('error');
@@ -201,6 +202,44 @@ describe('comparison', () => {
     expect(read('/d/a.txt')).toBe('a\nmore\n');
     expect(read('/d/b.txt')).toBe('b\ntoo\n');
     expect(tab('a.txt').classList.contains('dirty')).toBe(false);
+    await run('close');
+  });
+
+  const texts = () => {
+    const { original, modified } = monaco.editor.getDiffEditors()[0]!.getModel()!;
+    return [original.getValue(), modified.getValue()];
+  };
+  const sortButton = () => [...document.querySelectorAll<HTMLButtonElement>('#comparebar button')].find((item) => item.textContent === 'Sort both')!;
+  const compareTexts = (left: string, right: string) =>
+    request({ type: 'compare', left: { text: { title: 'L', text: left } }, right: { text: { title: 'R', text: right } } });
+
+  test('sorts both sides by one format, though they are read-only', async () => {
+    // Only the right one has enough keys to tell that it is from Kubernetes.
+    await compareTexts('spec: 1\nkind: x\n', 'spec: 1\nmetadata: 2\nkind: x\napiVersion: v1\n');
+    expect(sortButton().disabled).toBe(false);
+    sortButton().click();
+    await settle(150);
+    expect(texts()).toEqual(['kind: x\nspec: 1\n', 'apiVersion: v1\nkind: x\nmetadata: 2\nspec: 1\n']);
+    expect(message()).toBe('Sort order: Kubernetes');
+    // Nothing is lost, so nothing is asked.
+    await run('close');
+    expect(dialog()).toBeNull();
+  });
+
+  test('names the side that cannot be sorted and sorts the other', async () => {
+    await compareTexts('{"b": 1, "a": 2}', '{"b": 1, "a": ');
+    await run('sortKeys');
+    await settle(150);
+    expect(texts()[0]).toMatch(/"a"[\s\S]*"b"/);
+    expect(texts()[1]).toBe('{"b": 1, "a": ');
+    expect(message()).toMatch(/^R: /);
+    expect(isError()).toBe(true);
+    await run('close');
+  });
+
+  test('does not offer sorting for other languages', async () => {
+    await openTwo();
+    expect(sortButton().disabled).toBe(true);
     await run('close');
   });
 

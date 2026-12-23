@@ -25,6 +25,9 @@ import { modelText, monaco, replaceText } from '../core/monaco-setup';
 import { copyBlock, type LineBlock } from './copy-change';
 import { element } from '../ui/dom';
 import type { FileTab } from '../core/tabs';
+import { fileNameOf } from '../kube/kube-state';
+import { findSortOrder, type SortOrder } from '../sort/sort-orders';
+import { canSort, sortText, type Sorted } from '../sort/sorting';
 
 /**
  * One side of a comparison. A tab lends its model. Any other origin, such as the clipboard or a
@@ -37,6 +40,10 @@ export interface CompareSource {
   readonly readOnly?: boolean;
   /** Changes stay in the tab, because writing to a cluster is a step of its own. */
   readonly inCluster?: boolean;
+  /** Lines are added at the end, so the ones before have to stay where they are. */
+  readonly followed?: boolean;
+  /** Helps to find the sort format. */
+  readonly fileName?: string;
 }
 
 /** Larger files give dumps beyond what Monaco compares. */
@@ -47,8 +54,8 @@ export function hexSource(title: string, bytes: Uint8Array): CompareSource {
   return { title, model: monaco.editor.createModel(hexDump(bytes), 'plaintext'), ownedByComparison: true, readOnly: true };
 }
 
-export function tabSource(tab: FileTab & { kind: 'document' }, readOnly: boolean): CompareSource {
-  return { title: tab.title, model: tab.model, ownedByComparison: false, readOnly, inCluster: tab.origin !== undefined };
+export function tabSource(tab: FileTab & { kind: 'document' }, readOnly: boolean, followed = false): CompareSource {
+  return { title: tab.title, model: tab.model, ownedByComparison: false, readOnly, inCluster: tab.origin !== undefined, followed, fileName: fileNameOf(tab) };
 }
 
 /** A text made for the comparison. Changes to it would lead nowhere. */
@@ -84,6 +91,11 @@ export class Comparison {
     return !(this.left.readOnly && this.right.readOnly);
   }
 
+  /** Read-only sides too, because sorting only changes how they are shown. */
+  get canSort(): boolean {
+    return this.sources.some(({ model, followed }) => !followed && canSort(model.getLanguageId()));
+  }
+
   get canSave(): boolean {
     return this.sources.some(({ ownedByComparison, readOnly, inCluster }) => !ownedByComparison && !readOnly && !inCluster);
   }
@@ -97,7 +109,7 @@ export class Comparison {
     return [...this.cleanVersions].some(([model, version]) => model.getAlternativeVersionId() !== version);
   }
 
-  /** Replaces a side's text. Formatting alone does not turn a disposable text into unsaved work. */
+  /** Replaces a side's text. Formatting or sorting alone does not turn a disposable text into unsaved work. */
   applyFormatted(model: monaco.editor.ITextModel, text: string): void {
     const wasClean = this.cleanVersions.get(model) === model.getAlternativeVersionId();
     replaceText(model, text);
@@ -118,6 +130,7 @@ export class CompareDialog {
   private readonly titles = element('h2', 'compare-titles');
   private readonly layoutButton = element('button');
   private readonly formatButton: HTMLButtonElement;
+  private readonly sortButton: HTMLButtonElement;
   private readonly saveButton: HTMLButtonElement;
   private readonly copyButtons: Record<Side, HTMLButtonElement>;
   private readonly trim = element('input');
@@ -135,6 +148,7 @@ export class CompareDialog {
     handlers: {
       onCount: (count: number | undefined) => void;
       onFormat: () => void;
+      onSort: () => void;
       onSave: () => void;
       onClose: () => void;
       onHint: (text: string) => void;
@@ -184,7 +198,8 @@ export class CompareDialog {
       right: button(t('← Nach links', '← To the left'), copyCurrent('right'), t('Diesen Unterschied von rechts nach links kopieren', 'Copy this difference from right to left')),
       left: button(t('Nach rechts →', 'To the right →'), copyCurrent('left'), t('Diesen Unterschied von links nach rechts kopieren', 'Copy this difference from left to right')),
     };
-    this.formatButton = button(t('Beide Seiten formatieren', 'Format both sides'), handlers.onFormat);
+    this.formatButton = button(t('Beide formatieren', 'Format both'), handlers.onFormat, t('Beide Seiten formatieren', 'Format both sides'));
+    this.sortButton = button(t('Beide sortieren', 'Sort both'), handlers.onSort, t('Schlüssel beider Seiten gleich sortieren (JSON, YAML), auch bei schreibgeschütztem Text', 'Sort the keys of both sides the same way (JSON, YAML), read-only text too'));
     this.saveButton = button(t('Sichern', 'Save'), handlers.onSave, t('Geänderte Dateien beider Seiten sichern', 'Save the changed files of both sides'));
     this.layoutButton.addEventListener('click', () => this.toggleLayout());
     // Keeps the focus on the side the user is working in.
@@ -199,6 +214,7 @@ export class CompareDialog {
       element('span', 'toolbar-space'),
       this.layoutButton,
       this.formatButton,
+      this.sortButton,
       button('↑', () => this.go('previous'), t('Vorheriger Unterschied', 'Previous difference')),
       button('↓', () => this.go('next'), t('Nächster Unterschied', 'Next difference')),
       this.copyButtons.right,
@@ -220,6 +236,7 @@ export class CompareDialog {
     this.titles.title = this.titles.textContent;
     this.editor.updateOptions({ readOnly: right.readOnly ?? false, originalEditable: !left.readOnly });
     this.formatButton.disabled = !comparison.canFormat;
+    this.sortButton.disabled = !comparison.canSort;
     // Only a tab can be saved, and only if the comparison may change it.
     this.saveButton.disabled = !comparison.canSave;
     this.copyButtons.right.disabled = left.readOnly ?? false;
@@ -340,6 +357,33 @@ export async function formatBothSides(comparison: Comparison, options: FormatOpt
     }
   }
   return problems;
+}
+
+/**
+ * Sorts the keys of both sides by the same formats, so that equal keys meet. The nth documents of the two belong together,
+ * and what fits the left one goes first. A side that fails stays untouched and is reported.
+ */
+export async function sortBothSides(comparison: Comparison, options: FormatOptions, library: readonly SortOrder[]): Promise<{ problems: string[]; orders: Sorted['orders'] }> {
+  const problems: string[] = [];
+  const sides = comparison.sources.map(({ model }) => ({ model, version: model.getVersionId(), text: modelText(model) }));
+  const sort = (common?: Sorted['orders']) => Promise.all(comparison.sources.map(async ({ title, model, followed, fileName = '' }, index) => {
+    try {
+      if (followed) throw new FormatError(t('Bitte zuerst das Mitlesen beenden.', 'Please stop following first.'));
+      return await sortText(model.getLanguageId() as LanguageId, sides[index]!.text, options, (keys, number) => common?.[number] ?? findSortOrder(library, keys, fileName));
+    } catch (error) {
+      if (!common) problems.push(`${title}: ${describeFormatError(error as FormatError)}`);
+      return undefined;
+    }
+  }));
+  let sorted = await sort();
+  const [left = [], right = []] = sorted.map((side) => side?.orders);
+  const orders = Array.from({ length: Math.max(left.length, right.length) }, (_, index) => left[index] ?? right[index]);
+  if (sorted.every(Boolean) && orders.some((order, index) => left[index] !== right[index] && order)) sorted = await sort(orders);
+  for (const [index, { model, version }] of sides.entries()) {
+    const text = sorted[index]?.text;
+    if (text !== undefined && !model.isDisposed() && model.getVersionId() === version) comparison.applyFormatted(model, text);
+  }
+  return { problems, orders };
 }
 
 export function describeFormatError(error: FormatError): string {

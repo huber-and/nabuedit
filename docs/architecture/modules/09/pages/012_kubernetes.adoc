@@ -44,6 +44,9 @@ have changed.
 
 A manifest beside a whole object is brought into the same form, any other text is compared as it is.
 
+A locked tab can still be *sorted*, alone or together with the other side of a comparison. That only changes how the text is shown:
+the tab counts as unchanged, and editing starts again from what the cluster has.
+
 `kubectl` is searched in the `PATH` and the usual folders, since apps started from the Finder do not get the `PATH` of the
 shell. The settings can name another `kubectl` and another kubeconfig.
 

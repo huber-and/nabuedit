@@ -19,7 +19,7 @@
 import type { App } from '../core/app';
 import { pickTabs } from './compare-picker';
 import { confirmDiscard } from '../ui/dialogs';
-import { clipboardSource, Comparison, formatBothSides, hexSource, snapshotSource, MAX_HEX_COMPARE_BYTES, tabSource, type CompareDialog, type CompareSource } from './diff';
+import { clipboardSource, Comparison, formatBothSides, hexSource, snapshotSource, MAX_HEX_COMPARE_BYTES, sortBothSides, tabSource, type CompareDialog, type CompareSource } from './diff';
 import type { Documents } from '../documents/documents';
 import type { FormatOptions } from '../format/format';
 import type { HexView } from '../hex/hex-view';
@@ -27,8 +27,10 @@ import { t } from '../core/i18n';
 import { isLogRef, manifestText } from '../kube/kube-text';
 import type { Logs } from '../logs/logs';
 import { modelText } from '../core/monaco-setup';
-import { hasUnsavedText, type DocumentTab, type FileTab } from '../core/tabs';
+import { currentVersion, hasUnsavedText, type DocumentTab, type FileTab } from '../core/tabs';
 import { isLocked } from '../kube/kube-state';
+import type { SortOrder } from '../sort/sort-orders';
+import { describeOrders } from '../sort/sorting';
 import { detectLanguage } from '../languages/detect';
 import { call } from '../platform/backend';
 
@@ -56,9 +58,10 @@ export function createComparing(app: App, parts: {
   documents: Documents;
   hexView: HexView;
   formatOptions: () => FormatOptions;
+  sortOrders: () => readonly SortOrder[];
 }) {
   const { editor, statusBar, tabs, updateStatus } = app;
-  const { dialog: compareDialog, logs, documents, hexView, formatOptions } = parts;
+  const { dialog: compareDialog, logs, documents, hexView, formatOptions, sortOrders } = parts;
   let comparison: Comparison | undefined;
   /** Somebody waits for the comparison to be closed. */
   let waiting: string | undefined;
@@ -67,6 +70,17 @@ export function createComparing(app: App, parts: {
     if (!comparison) return;
     const problems = await formatBothSides(comparison, formatOptions());
     if (problems.length) statusBar.error(problems.join(' · '));
+  }
+
+  /** Also sorts what is read-only. That changes neither a file nor a cluster, so those tabs stay unchanged. */
+  async function sortComparison(): Promise<void> {
+    const sorting = comparison;
+    if (!sorting) return;
+    const { problems, orders } = await sortBothSides(sorting, formatOptions(), sortOrders());
+    for (const tab of tabs.all) if (tab.kind === 'document' && isLocked(tab) && sorting.uses(tab.model)) tabs.markSaved(tab, currentVersion(tab));
+    const used = describeOrders(orders);
+    if (problems.length) statusBar.error(problems.join(' · '));
+    else if (used) statusBar.info(used);
   }
 
   async function compareTabs(): Promise<void> {
@@ -112,7 +126,8 @@ export function createComparing(app: App, parts: {
   }
 
   function lend(tab: DocumentTab): CompareSource {
-    return tabSource(tab, isLocked(tab) || logs.shouldFollow(tab));
+    const followed = logs.shouldFollow(tab);
+    return tabSource(tab, isLocked(tab) || followed, followed);
   }
 
   function openComparison(left: CompareSource, right: CompareSource, token?: string): boolean {
@@ -173,7 +188,7 @@ export function createComparing(app: App, parts: {
     get current() {
       return comparison;
     },
-    formatComparison, compareTabs, compareWith, compareClipboard, openComparison, closeComparison, saveCompared,
+    formatComparison, sortComparison, compareTabs, compareWith, compareClipboard, openComparison, closeComparison, saveCompared,
   };
 }
 

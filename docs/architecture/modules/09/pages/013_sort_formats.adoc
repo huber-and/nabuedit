@@ -23,6 +23,9 @@ files in the folder `sort-orders` of the app's config; one with the name of a bu
 opens a new format from a template in a tab, and saving it there applies it. The orders of older settings move into
 files once.
 
+In a *comparison* both sides are sorted by the same format, even if only one of them has enough keys to tell it.
+Otherwise equal keys would end up in different places.
+
 == Justification
 
 Files can be versioned, shared and changed in the editor itself, with the help at their top. A new built-in format is
