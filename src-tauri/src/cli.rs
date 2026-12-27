@@ -27,13 +27,19 @@ use std::process::{Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use crate::mcp::{self, Cluster, Kind, KubeInput, LogInput};
 use crate::requests::{self, OpenRequest, Source};
 
 const USAGE: &str = "Usage: nabuedit [--wait] [file ...]
        nabuedit [--wait] --diff left right
+       nabuedit --log target [--at time] [--level level]
+                [--context name] [--namespace name] [--container name]
 
   -d, --diff   compare two files
-  -w, --wait   return only after the files or the comparison are closed in NabuEdit";
+  -w, --wait   return only after the files or the comparison are closed in NabuEdit
+  -l, --log    show a log: a file, or pod/name, deployment/name, statefulset/name or daemonset/name of a cluster
+      --at     go to a time, such as 10:15, \"2026-12-17 10:15\" or -15m
+      --level  hide entries below DEBUG, INFO, WARN or ERROR";
 pub const START_TIMEOUT: Duration = Duration::from_secs(20);
 
 pub fn exchange_dir() -> PathBuf {
@@ -98,15 +104,21 @@ pub fn release_waiters(path: &Path) {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 enum Task {
     Help,
     Open { files: Vec<PathBuf>, wait: bool },
     Compare { files: [PathBuf; 2], wait: bool },
+    Log(Box<LogInput>),
 }
 
 /// The task, or the exit code with what went wrong.
 fn parse(args: impl Iterator<Item = String>) -> Result<Task, (i32, String)> {
+    let args: Vec<String> = args.collect();
+    let options = args.iter().take_while(|arg| *arg != "--");
+    if options.clone().any(|arg| arg == "-l" || arg == "--log") {
+        return parse_log(args);
+    }
     let mut wait = false;
     let mut diff = false;
     let mut only_files = false;
@@ -138,6 +150,75 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Task, (i32, String)> {
     Ok(Task::Compare { files, wait })
 }
 
+fn parse_log(args: Vec<String>) -> Result<Task, (i32, String)> {
+    let usage = |problem: String| (2, format!("{problem}\n{USAGE}"));
+    let mut target = None;
+    let mut log = LogInput::default();
+    let mut place = KubeInput::default();
+    let mut only_target = false;
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        let (option, attached) = match arg.split_once('=') {
+            Some((option, value)) if option.starts_with("--") => (option, Some(value.to_string())),
+            _ => (arg.as_str(), None),
+        };
+        if only_target || !arg.starts_with('-') {
+            if target.replace(arg).is_some() {
+                return Err(usage("--log shows one log".into()));
+            }
+            continue;
+        }
+        let field = match option {
+            "--" => {
+                only_target = true;
+                continue;
+            }
+            "-h" | "--help" => return Ok(Task::Help),
+            "-l" | "--log" if attached.is_none() => continue,
+            "--at" => &mut log.at,
+            "--context" => &mut place.context,
+            "--namespace" => &mut place.namespace,
+            "--container" => &mut place.container,
+            "--level" => {
+                let level = attached.or_else(|| args.next()).unwrap_or_default();
+                let known = serde_json::from_value(level.to_uppercase().into());
+                log.level = Some(known.map_err(|_| usage(format!("unknown level \"{level}\"")))?);
+                continue;
+            }
+            _ => return Err(usage(format!("{arg} does not go with --log"))),
+        };
+        // A time may begin with a minus.
+        let value = attached.or_else(|| args.next());
+        *field = Some(value.ok_or_else(|| usage(format!("{option} needs a value")))?);
+    }
+    let target = target.ok_or_else(|| usage("--log needs a file or an object".into()))?;
+    if let Some((kind, name)) = object(&target) {
+        place.kind = kind;
+        place.name = name;
+        log.kube = Some(place);
+    } else if place.context.is_some() || place.namespace.is_some() || place.container.is_some() {
+        return Err(usage(format!("{target} is not an object of a cluster")));
+    } else {
+        // `log_request` checks that it exists.
+        let path = std::path::absolute(&target).map_err(|error| (1, error.to_string()))?;
+        log.path = Some(path.to_string_lossy().into_owned());
+    }
+    Ok(Task::Log(Box::new(log)))
+}
+
+/// `./pod/name` is a file.
+fn object(target: &str) -> Option<(Kind, String)> {
+    let (kind, name) = target.split_once('/')?;
+    let kind = match kind.to_lowercase().as_str() {
+        "pod" => Kind::Pod,
+        "deployment" => Kind::Deployment,
+        "statefulset" => Kind::StatefulSet,
+        "daemonset" => Kind::DaemonSet,
+        _ => return None,
+    };
+    (!name.is_empty() && !name.contains('/')).then(|| (kind, name.into()))
+}
+
 pub fn same_file(a: &Path, b: &Path) -> bool {
     a == b || matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
 }
@@ -150,6 +231,7 @@ pub fn run(args: impl Iterator<Item = String>) -> i32 {
         }
         Ok(Task::Open { files, wait }) => open(&files, wait),
         Ok(Task::Compare { files, wait }) => compare(files, wait),
+        Ok(Task::Log(input)) => log(*input),
         Err((code, problem)) => {
             eprintln!("nabuedit: {problem}");
             return code;
@@ -179,6 +261,12 @@ fn compare([left, right]: [PathBuf; 2], wait: bool) -> std::io::Result<()> {
     };
     let names: Vec<_> = token.into_iter().map(Into::into).collect();
     waiting_for(&names, || requests::deliver(&request))
+}
+
+fn log(input: LogInput) -> std::io::Result<()> {
+    let request =
+        mcp::log_request(input, &Cluster::from_settings()).map_err(std::io::Error::other)?;
+    requests::deliver(&request)
 }
 
 /// Runs `start` and returns once the app has released all the names.
@@ -271,23 +359,72 @@ mod tests {
         }
         let [left, right] = [&a, &b].map(|file| file.to_str().unwrap());
         let files = [a.clone(), b.clone()];
-        assert_eq!(
+        assert!(matches!(
             parsed(&["--wait", "--diff", left, right]),
-            Ok(Task::Compare { files, wait: true })
-        );
-        assert_eq!(
+            Ok(Task::Compare { files: found, wait: true }) if found == files
+        ));
+        assert!(matches!(
             parsed(&["--", left]),
-            Ok(Task::Open {
-                files: vec![a.clone()],
-                wait: false
-            })
-        );
-        assert_eq!(parsed(&["-h"]), Ok(Task::Help));
+            Ok(Task::Open { files, wait: false }) if files == [a.clone()]
+        ));
+        assert!(matches!(parsed(&["-h"]), Ok(Task::Help)));
         assert_eq!(parsed(&["--diff", left]).unwrap_err().0, 2);
         assert_eq!(parsed(&["--diff", left, right, left]).unwrap_err().0, 2);
         assert_eq!(parsed(&["--diff", left, left]).unwrap_err().0, 1);
         assert_eq!(parsed(&["--other"]).unwrap_err().0, 2);
         assert_eq!(parsed(&["/no/such/file"]).unwrap_err().0, 1);
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn reads_which_log_to_show() {
+        let log = |args: &[&str]| match parsed(args) {
+            Ok(Task::Log(input)) => input,
+            other => panic!("{other:?}"),
+        };
+        let input = log(&[
+            "--log",
+            "deployment/shop",
+            "--context=c",
+            "--namespace",
+            "n",
+            "--at",
+            "-90s",
+            "--level",
+            "warn",
+        ]);
+        let kube = input.kube.unwrap();
+        assert_eq!((kube.kind, kube.name.as_str()), (Kind::Deployment, "shop"));
+        assert_eq!(kube.context.as_deref(), Some("c"));
+        assert_eq!(kube.namespace.as_deref(), Some("n"));
+        assert_eq!(input.at.as_deref(), Some("-90s"));
+        assert!(input.level.is_some() && input.path.is_none());
+        for (target, kind) in [
+            ("pod/a", Kind::Pod),
+            ("StatefulSet/a", Kind::StatefulSet),
+            ("daemonset/a", Kind::DaemonSet),
+        ] {
+            assert_eq!(log(&["-l", target]).kube.unwrap().kind, kind);
+        }
+
+        for file in ["./pod/a", "logs/app.log", "a.log"] {
+            let input = log(&["--log", file]);
+            assert!(input.kube.is_none());
+            assert!(Path::new(&input.path.unwrap()).is_absolute());
+        }
+        assert!(log(&["--log", "--", "-a.log"]).path.is_some());
+
+        for wrong in [
+            &["--log"][..],
+            &["--log", "a", "b"],
+            &["--log", "a", "--at"],
+            &["--log", "a", "--level", "loud"],
+            &["--log", "a", "--context", "c"],
+            &["--log", "a", "--wait"],
+            &["--log", "--diff", "a", "b"],
+            &["--at", "10:15", "a"],
+        ] {
+            assert_eq!(parsed(wrong).unwrap_err().0, 2, "{wrong:?}");
+        }
     }
 }

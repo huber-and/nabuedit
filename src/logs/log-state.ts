@@ -50,9 +50,9 @@ declare module '../core/tabs' {
   }
 }
 
-/** A file, the running container of a pod, or a deployment. */
+/** A file, the running container of a pod, or a workload with several pods. */
 export function canFollow(tab: DocumentTab): boolean {
-  if (isLogRef(tab.origin)) return tab.origin.kind === 'Deployment' || !tab.origin.previous;
+  if (isLogRef(tab.origin)) return tab.origin.kind !== 'Pod' || !tab.origin.previous;
   return tab.path !== undefined && tab.stamp !== undefined;
 }
 

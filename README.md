@@ -11,7 +11,7 @@ A slim text editor for macOS and Windows. It does a few things well:
 - **Compare** two tabs, or a tab with the clipboard, in a dialog of its own. Both sides stay editable, and
   arrows copy a difference to either side. Binary files are compared byte by byte.
 - **Kubernetes.** Open ConfigMaps and Secrets of your clusters, or single entries of them, as tabs, Secrets decoded, and compare them with each
-  other or with a manifest. Change a single entry after a look at the difference. Read and follow the logs of pods and deployments. All of it goes through your installed `kubectl`.
+  other or with a manifest. Change a single entry after a look at the difference. Read and follow the logs of pods, and of all pods of a deployment. All of it goes through your installed `kubectl`.
 - **Logs.** Filter by level, text or time range (`10:15`, `2026-12-17 10:15`, `-15m`, or from the line at the cursor),
   with stack traces kept whole, fold all stack
   traces at once, and follow a growing file. German Java level names are understood too.
@@ -85,6 +85,15 @@ exec /Applications/NabuEdit.app/Contents/MacOS/nabuedit --cli "$@"
 
 `nabuedit --diff left.yaml right.yaml` compares two files. With `--wait` it returns once the comparison is closed.
 
+`nabuedit --log app.log --at 10:15` shows a log at a point in time. Instead of a file it can be the log of a cluster:
+
+```sh
+nabuedit --log deployment/shop --context test --namespace default --at -15m --level WARN
+```
+
+`pod/…`, `statefulset/…` and `daemonset/…` work as well. A pod with several containers needs `--container`. Without a context or
+namespace, the current ones of the kubeconfig in the settings apply.
+
 ## From an AI assistant
 
 NabuEdit brings a server for the [Model Context Protocol](https://modelcontextprotocol.io). It is the app itself, started
@@ -110,7 +119,7 @@ clients take the same command and argument. Then ask, for example, *“Compare t
 |---|---|
 | `compare` | Compares two of: a local file, a text of the assistant, a ConfigMap or Secret |
 | `open` | Opens a local file, a ConfigMap or a Secret, also at a line |
-| `show_log` | Shows a log file, or the log of a pod or deployment, at a point in time or filtered by time, level and text |
+| `show_log` | Shows a log file, or the log of a pod, deployment, stateful set or daemon set, at a point in time or filtered by time, level and text |
 | `list_kubernetes` | Tells the assistant names from your clusters, so that it can say what to show |
 
 - The assistant gets no content: no text of a file, no log, no value of a ConfigMap or Secret. From a cluster it gets names,

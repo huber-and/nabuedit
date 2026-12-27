@@ -110,7 +110,7 @@ interface Line {
 }
 
 /**
- * Merges the logs of all pods of a deployment by time. Each entry begins with the part of the pod's name that
+ * Merges the logs of all pods of a workload by time. Each entry begins with the part of the pod's name that
  * tells it from the others. A stack trace stays in one piece, without the name in front, so it looks as usual.
  */
 export class GroupLogReader implements LogReader {

@@ -27,7 +27,7 @@ const FIRST_RETRY_MS = 1000;
 const LAST_RETRY_MS = 30_000;
 const WATCH_MS = 10_000;
 
-/** Reports new lines of a container or of all pods of a deployment. Goes on after a restart, a lost connection or a rollout. */
+/** Reports new lines of a container or of all pods of a workload. Goes on after a restart, a lost connection or a rollout. */
 export class LogFollower {
   private stopped = false;
   private retryTimer = 0;
@@ -65,7 +65,7 @@ export class LogFollower {
   }
 
   private async connect(): Promise<void> {
-    if (this.ref.kind === 'Deployment') {
+    if (this.ref.kind !== 'Pod') {
       // kubectl only follows the containers that run when it starts. Asked before, so that none is missed in between.
       const running = await this.running();
       if (this.stopped) return;
@@ -80,7 +80,7 @@ export class LogFollower {
         if (!current) return;
         this.batch += text;
         // A busy log sends many small pieces, and each one would be drawn.
-        this.batchTimer ||= window.setTimeout(() => this.flush(), this.ref.kind === 'Deployment' ? GROUP_BATCH_MS : BATCH_MS);
+        this.batchTimer ||= window.setTimeout(() => this.flush(), this.ref.kind !== 'Pod' ? GROUP_BATCH_MS : BATCH_MS);
       },
       onEnd: (problem) => {
         if (current) this.ended(problem);
@@ -124,7 +124,7 @@ export class LogFollower {
 
   /** Undefined when the cluster does not answer. The log itself tells more about that. */
   private async running(): Promise<string | undefined> {
-    if (this.ref.kind !== 'Deployment') return undefined;
+    if (this.ref.kind === 'Pod') return undefined;
     const { context, namespace, selector } = this.ref;
     const pods = await this.kube.pods(context, namespace, selector).catch(() => undefined);
     return pods && JSON.stringify(pods.map(({ name, containers }) => [name, containers.map(({ name: container, started }) => [container, started])]));
