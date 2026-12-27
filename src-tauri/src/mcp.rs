@@ -43,17 +43,17 @@ with it is not reported back. Use list_kubernetes to find names in a cluster.";
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
 #[serde(deny_unknown_fields)]
-struct KubeInput {
+pub struct KubeInput {
     /// Context of the kubeconfig. Default: the current one.
-    context: Option<String>,
+    pub context: Option<String>,
     /// Default: the namespace of the context.
-    namespace: Option<String>,
-    kind: Kind,
-    name: String,
+    pub namespace: Option<String>,
+    pub kind: Kind,
+    pub name: String,
     /// One entry of a ConfigMap or Secret, such as application.yaml. Without it the whole object is shown.
     key: Option<String>,
     /// Container of a Pod. Only needed if it has several.
-    container: Option<String>,
+    pub container: Option<String>,
     /// For a Pod: the log of the run before the last restart, for example after a crash.
     #[serde(default)]
     previous: bool,
@@ -61,12 +61,21 @@ struct KubeInput {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize, schemars::JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
-enum Kind {
+pub enum Kind {
     #[default]
     ConfigMap,
     Secret,
     Pod,
     Deployment,
+    StatefulSet,
+    DaemonSet,
+}
+
+impl Kind {
+    /// Has entries. Everything else has a log.
+    fn is_object(self) -> bool {
+        matches!(self, Self::ConfigMap | Self::Secret)
+    }
 }
 
 /// Exactly one of path, text and kube.
@@ -107,20 +116,20 @@ struct OpenInput {
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
 #[serde(deny_unknown_fields)]
-struct LogInput {
+pub struct LogInput {
     /// Absolute path of a local log file. Either this or kube.
-    path: Option<String>,
-    /// A Pod, or a Deployment for the common log of all its pods.
-    kube: Option<KubeInput>,
+    pub path: Option<String>,
+    /// A Pod, or a Deployment, StatefulSet or DaemonSet for the common log of all its pods.
+    pub kube: Option<KubeInput>,
     /// Goes to the first entry at or after this time and keeps the whole log visible. Written as in the log, best with
     /// the date: "2026-12-17 10:15:30". Also "10:15", which takes the first day that fits, or "-15m", "-2h" back from now.
-    at: Option<String>,
+    pub at: Option<String>,
     /// Hides entries before this time. Same forms as "at".
     from: Option<String>,
     /// Hides entries after this time. "10:20" includes the whole minute.
     to: Option<String>,
     /// Hides entries below this level.
-    level: Option<Level>,
+    pub level: Option<Level>,
     /// Shows only entries with this text, or matching a regular expression written as /…/ or /…/i.
     query: Option<String>,
 }
@@ -128,7 +137,7 @@ struct LogInput {
 #[derive(Clone, Copy, Debug, Deserialize, schemars::JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
 #[serde(rename_all = "UPPERCASE")]
-enum Level {
+pub enum Level {
     Debug,
     Info,
     Warn,
@@ -196,7 +205,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Shows the user a log in NabuEdit: a local file, a Pod, or all pods of a Deployment. Use \"at\" to go to a point in time with everything around it, and from, to, level and query to filter.",
+        description = "Shows the user a log in NabuEdit: a local file, a Pod, or all pods of a Deployment, StatefulSet or DaemonSet. Use \"at\" to go to a point in time with everything around it, and from, to, level and query to filter.",
         annotations(
             title = "Show a log in NabuEdit",
             read_only_hint = false,
@@ -209,7 +218,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Lists names in the Kubernetes clusters of the user's kubeconfig, to find what to show: contexts, namespaces, ConfigMaps, Secrets, Pods with their state and containers, Deployments, and the keys of a ConfigMap or Secret. Returns no values and no logs.",
+        description = "Lists names in the Kubernetes clusters of the user's kubeconfig, to find what to show: contexts, namespaces, ConfigMaps, Secrets, Pods with their state and containers, Deployments, StatefulSets, DaemonSets, and the keys of a ConfigMap or Secret. Returns no values and no logs.",
         annotations(
             title = "List Kubernetes names",
             read_only_hint = true,
@@ -317,6 +326,18 @@ fn name_of(source: &Source) -> String {
                 name,
                 ..
             } => ("Deployment", context, namespace, name, None),
+            KubeSource::StatefulSet {
+                context,
+                namespace,
+                name,
+                ..
+            } => ("StatefulSet", context, namespace, name, None),
+            KubeSource::DaemonSet {
+                context,
+                namespace,
+                name,
+                ..
+            } => ("DaemonSet", context, namespace, name, None),
         },
     };
     let part = part.map(|part| format!(" › {part}")).unwrap_or_default();
@@ -345,13 +366,11 @@ fn compare_request(input: CompareInput, cluster: &Cluster) -> Result<OpenRequest
     })
 }
 
-fn log_request(input: LogInput, cluster: &Cluster) -> Result<OpenRequest, String> {
+pub fn log_request(input: LogInput, cluster: &Cluster) -> Result<OpenRequest, String> {
     let source = match (input.path, input.kube) {
         (Some(path), None) => Source::Path(file(&path)?),
-        (None, Some(kube)) if matches!(kube.kind, Kind::Pod | Kind::Deployment) => {
-            Source::Kube(cluster.resolve(kube)?)
-        }
-        (None, Some(_)) => return Err("only a Pod or a Deployment has a log".into()),
+        (None, Some(kube)) if !kube.kind.is_object() => Source::Kube(cluster.resolve(kube)?),
+        (None, Some(_)) => return Err("a ConfigMap or Secret has no log".into()),
         _ => return Err("give either path or kube".into()),
     };
     let level = input
@@ -379,10 +398,10 @@ fn object_source(side: Side, cluster: &Cluster) -> Result<Source, String> {
             title: side.title.unwrap_or_else(|| "Text".into()),
             text,
         }),
-        (None, None, Some(kube)) if matches!(kube.kind, Kind::ConfigMap | Kind::Secret) => {
+        (None, None, Some(kube)) if kube.kind.is_object() => {
             cluster.resolve(kube).map(Source::Kube)
         }
-        (None, None, Some(_)) => Err("use show_log for a Pod or a Deployment".into()),
+        (None, None, Some(_)) => Err("use show_log for a log".into()),
         _ => Err("give exactly one source".into()),
     }
 }
@@ -401,13 +420,13 @@ fn file(path: &str) -> Result<PathBuf, String> {
 
 /// The tools the app uses as well, so that both see the same clusters.
 #[derive(Default)]
-struct Cluster {
+pub struct Cluster {
     kubectl: String,
     kubeconfig: String,
 }
 
 impl Cluster {
-    fn from_settings() -> Self {
+    pub fn from_settings() -> Self {
         let settings: Value = settings_file()
             .and_then(|path| fs::read(path).ok())
             .and_then(|json| serde_json::from_slice(&json).ok())
@@ -443,12 +462,14 @@ impl Cluster {
         )
     }
 
-    fn deployments(&self, context: &str, namespace: &str) -> Result<Vec<Value>, String> {
-        kube_logs::kube_deployments(
-            self.kubectl.clone(),
-            self.kubeconfig.clone(),
-            context.into(),
-            namespace.into(),
+    fn workloads(&self, context: &str, namespace: &str, kind: Kind) -> Result<Vec<Value>, String> {
+        let resource = format!("{kind:?}s.apps").to_lowercase();
+        kube_logs::workloads(
+            &self.kubectl,
+            &self.kubeconfig,
+            context,
+            namespace,
+            &resource,
         )
     }
 
@@ -479,7 +500,7 @@ impl Cluster {
 
     /// Checks that the object exists and adds what the page needs to know about it.
     fn resolve(&self, input: KubeInput) -> Result<KubeSource, String> {
-        let is_object = matches!(input.kind, Kind::ConfigMap | Kind::Secret);
+        let is_object = input.kind.is_object();
         if input.key.is_some() && !is_object {
             return Err("only a ConfigMap or Secret has a key".into());
         }
@@ -532,18 +553,36 @@ impl Cluster {
                     previous: input.previous,
                 })
             }
-            Kind::Deployment => {
-                let deployments = self.deployments(&context, &namespace)?;
-                let deployment = deployments
+            Kind::Deployment | Kind::StatefulSet | Kind::DaemonSet => {
+                let workloads = self.workloads(&context, &namespace, input.kind)?;
+                let workload = workloads
                     .iter()
-                    .find(|deployment| deployment["name"] == *name)
-                    .ok_or_else(|| missing("Deployment", &name, &deployments))?;
-                Ok(KubeSource::Deployment {
-                    context,
-                    namespace,
-                    name,
-                    selector: deployment["selector"].as_str().unwrap_or_default().into(),
-                    several_containers: deployment["containers"].as_u64() > Some(1),
+                    .find(|workload| workload["name"] == *name)
+                    .ok_or_else(|| missing(&format!("{:?}", input.kind), &name, &workloads))?;
+                let selector = workload["selector"].as_str().unwrap_or_default().into();
+                let several_containers = workload["containers"].as_u64() > Some(1);
+                Ok(match input.kind {
+                    Kind::StatefulSet => KubeSource::StatefulSet {
+                        context,
+                        namespace,
+                        name,
+                        selector,
+                        several_containers,
+                    },
+                    Kind::DaemonSet => KubeSource::DaemonSet {
+                        context,
+                        namespace,
+                        name,
+                        selector,
+                        several_containers,
+                    },
+                    _ => KubeSource::Deployment {
+                        context,
+                        namespace,
+                        name,
+                        selector,
+                        several_containers,
+                    },
                 })
             }
         }
@@ -606,7 +645,7 @@ fn list(input: ListInput, cluster: &Cluster) -> Result<Value, String> {
         };
     };
     let (context, namespace) = cluster.place(input.context, input.namespace)?;
-    let is_object = matches!(kind, Kind::ConfigMap | Kind::Secret);
+    let is_object = kind.is_object();
     let kind_name = format!("{kind:?}");
     if let Some(name) = input.name {
         if !is_object {
@@ -628,7 +667,9 @@ fn list(input: ListInput, cluster: &Cluster) -> Result<Value, String> {
     let items = match kind {
         Kind::ConfigMap | Kind::Secret => json!(cluster.names(&context, &namespace, &kind_name)?),
         Kind::Pod => json!(cluster.pods(&context, &namespace)?),
-        Kind::Deployment => json!(cluster.deployments(&context, &namespace)?),
+        Kind::Deployment | Kind::StatefulSet | Kind::DaemonSet => {
+            json!(cluster.workloads(&context, &namespace, kind)?)
+        }
     };
     Ok(json!({ "context": context, "namespace": namespace, "kind": kind_name, "items": items }))
 }
@@ -716,6 +757,8 @@ case "$*" in
   "get configmaps --no-headers"*) printf 'app 1 1d\n';;
   "get pods"*) echo '{"items":[{"metadata":{"name":"one"},"spec":{"containers":[{"name":"app"}],"initContainers":[{"name":"init"}]}},{"metadata":{"name":"two"},"spec":{"containers":[{"name":"app"},{"name":"proxy"}]}}]}';;
   "get deployments.apps"*) echo '{"items":[{"metadata":{"name":"web"},"spec":{"selector":{"matchLabels":{"app":"web"}},"template":{"spec":{"containers":[{},{}]}}}}]}';;
+  "get statefulsets.apps"*) echo '{"items":[{"metadata":{"name":"db"},"spec":{"selector":{"matchLabels":{"app":"db"}},"template":{"spec":{"containers":[{}]}}}}]}';;
+  "get daemonsets.apps"*) echo '{"items":[{"metadata":{"name":"agent"},"spec":{"selector":{"matchLabels":{"app":"agent"}},"template":{"spec":{"containers":[{}]}}}}]}';;
   *) echo "unexpected: $*" >&2; exit 1;;
 esac
 "#;
@@ -762,7 +805,28 @@ esac
                     several_containers: true,
                 })
             );
+            assert_eq!(
+                cluster.resolve(input(Kind::StatefulSet, "db")),
+                Ok(KubeSource::StatefulSet {
+                    context: "test".into(),
+                    namespace: "shop".into(),
+                    name: "db".into(),
+                    selector: "app=db".into(),
+                    several_containers: false,
+                })
+            );
+            assert_eq!(
+                cluster.resolve(input(Kind::DaemonSet, "agent")),
+                Ok(KubeSource::DaemonSet {
+                    context: "test".into(),
+                    namespace: "shop".into(),
+                    name: "agent".into(),
+                    selector: "app=agent".into(),
+                    several_containers: false,
+                })
+            );
             let problem = |input| cluster.resolve(input).unwrap_err();
+            assert!(problem(input(Kind::StatefulSet, "web")).contains("no StatefulSet web"));
             assert!(problem(input(Kind::Pod, "two")).contains("app, proxy"));
             assert!(problem(input(Kind::Pod, "three")).contains("one, two"));
             assert!(problem(input(Kind::ConfigMap, "none")).contains("app"));

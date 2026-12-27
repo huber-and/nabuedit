@@ -19,7 +19,7 @@
 import { errorText } from '../core/app';
 import { t } from '../core/i18n';
 import type { Kube, KubeContexts, KubeDeployment, KubePod, KubeRef, KubeSource, PodLogRef } from './kube';
-import { KUBE_KINDS, type KubeKind } from './kube-text';
+import { KUBE_KINDS } from './kube-text';
 import { element } from '../ui/dom';
 import { Modal } from '../ui/modal';
 import { Tree, type TreeChildren, type TreeNode } from '../ui/tree';
@@ -83,7 +83,7 @@ export function pickKubeObjects<T>(kube: Kube, config: KubeContexts, load: (refs
   });
 }
 
-const groupLabel = (kind: KubeKind | 'Pod' | 'Deployment') => `${kind}s`;
+const groupLabel = (kind: KubeSource['kind']) => `${kind}s`;
 
 /** Contexts with their namespaces, kinds and names, and below these the entries or containers. */
 function contexts(kube: Kube, config: KubeContexts): TreeNode<KubeSource>[] {

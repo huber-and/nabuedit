@@ -44,11 +44,11 @@ export interface PodLogRef {
   readonly key?: undefined;
 }
 
-/** Names the common log of all pods of a deployment. */
-export interface DeploymentLogRef {
+/** Names the common log of all pods of a deployment, a stateful set or a daemon set. */
+export interface WorkloadLogRef {
   readonly context: string;
   readonly namespace: string;
-  readonly kind: 'Deployment';
+  readonly kind: 'Deployment' | 'StatefulSet' | 'DaemonSet';
   readonly name: string;
   readonly selector: string;
   /** Its pods have more than one container. */
@@ -56,12 +56,12 @@ export interface DeploymentLogRef {
   readonly key?: undefined;
 }
 
-export type KubeLogRef = PodLogRef | DeploymentLogRef;
+export type KubeLogRef = PodLogRef | WorkloadLogRef;
 
 /** Everything a tab can show from a cluster. */
 export type KubeSource = KubeRef | KubeLogRef;
 
-export const isLogRef = (source: KubeSource | undefined): source is KubeLogRef => source?.kind === 'Pod' || source?.kind === 'Deployment';
+export const isLogRef = (source: KubeSource | undefined): source is KubeLogRef => source !== undefined && source.kind !== 'ConfigMap' && source.kind !== 'Secret';
 
 export function describeObject(source: KubeSource): string {
   const { kind, name, context, namespace } = source;

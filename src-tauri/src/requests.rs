@@ -101,6 +101,20 @@ pub enum KubeSource {
         selector: String,
         several_containers: bool,
     },
+    StatefulSet {
+        context: String,
+        namespace: String,
+        name: String,
+        selector: String,
+        several_containers: bool,
+    },
+    DaemonSet {
+        context: String,
+        namespace: String,
+        name: String,
+        selector: String,
+        several_containers: bool,
+    },
 }
 
 impl OpenRequest {

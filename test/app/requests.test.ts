@@ -184,6 +184,15 @@ describe('a log', () => {
     expect(titles()).toEqual(['*app · shop-7d9f-x2k4 (test / default)']);
   });
 
+  test('of a stateful set merges its pods and can be followed', async () => {
+    await request(log({ kube: { ...deployment.kube, kind: 'StatefulSet' } }, '-90s'));
+    expect(titles()).toEqual(['*shop (test / default)']);
+    expect(message()).not.toContain('is not a time');
+    await run('follow');
+    expect(mock.follows.size).toBe(1);
+    await run('follow');
+  });
+
   test('of a deployment goes to the time while it is followed', async () => {
     await request(log(deployment));
     await run('follow');

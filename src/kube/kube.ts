@@ -18,12 +18,12 @@
 
 import { call, Channel, type Backend, type BackendArgs, type BackendResult, type KubeLogEvent, type KubeLogRequest, type KubeTools } from '../platform/backend';
 import { t } from '../core/i18n';
-import { entryText, entries, isBinary, objectText, type KubeObject, type DeploymentLogRef, type KubeLogRef, type KubeRef, type KubeSource, type PodLogRef, isLogRef } from './kube-text';
+import { entryText, entries, isBinary, objectText, type KubeObject, type WorkloadLogRef, type KubeLogRef, type KubeRef, type KubeSource, type PodLogRef, isLogRef } from './kube-text';
 import { GroupLogReader, PodLogReader, sinceOf, type LogPosition, type LogReader } from '../logs/pod-log';
 import type { Settings } from '../settings/settings';
 import { encodeBase64 } from '../format/transform';
 
-export type { DeploymentLogRef, KubeLogRef, KubeRef, KubeSource, PodLogRef };
+export type { WorkloadLogRef, KubeLogRef, KubeRef, KubeSource, PodLogRef };
 
 /** What a tab shows, and for a log how far it goes. */
 export interface KubeContent {

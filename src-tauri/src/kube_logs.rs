@@ -89,16 +89,27 @@ pub fn kube_deployments(
     context: String,
     namespace: String,
 ) -> Result<Vec<Value>, String> {
-    let args = reading(
+    workloads(
+        &kubectl,
+        &kubeconfig,
         &context,
-        Some(&namespace),
+        &namespace,
         "deployments.apps",
-        "--output=json",
-    );
-    let deployments = run(&kubectl, &kubeconfig, &args, None, TIMEOUT)?;
-    let deployments: Value =
-        serde_json::from_str(&deployments).map_err(|error| error.to_string())?;
-    Ok(list(&deployments["items"]).map(deployment).collect())
+    )
+}
+
+/// `resource` is `deployments.apps`, `statefulsets.apps` or `daemonsets.apps`.
+pub fn workloads(
+    kubectl: &str,
+    kubeconfig: &str,
+    context: &str,
+    namespace: &str,
+    resource: &str,
+) -> Result<Vec<Value>, String> {
+    let args = reading(context, Some(namespace), resource, "--output=json");
+    let workloads = run(kubectl, kubeconfig, &args, None, TIMEOUT)?;
+    let workloads: Value = serde_json::from_str(&workloads).map_err(|error| error.to_string())?;
+    Ok(list(&workloads["items"]).map(workload).collect())
 }
 
 /// The lines with their times in front.
@@ -262,13 +273,21 @@ fn pod(pod: &Value) -> Value {
     })
 }
 
-fn deployment(deployment: &Value) -> Value {
-    let template = &deployment["spec"]["template"]["spec"];
+fn workload(workload: &Value) -> Value {
+    let template = &workload["spec"]["template"]["spec"];
+    let status = &workload["status"];
+    // A daemon set has no replicas. It wants a pod on every node that fits.
+    let ready = status["readyReplicas"]
+        .as_u64()
+        .or(status["numberReady"].as_u64());
+    let wanted = workload["spec"]["replicas"]
+        .as_u64()
+        .or(status["desiredNumberScheduled"].as_u64());
     json!({
-        "name": deployment["metadata"]["name"],
-        "ready": deployment["status"]["readyReplicas"].as_u64().unwrap_or(0),
-        "wanted": deployment["spec"]["replicas"].as_u64().unwrap_or(1),
-        "selector": selector(&deployment["spec"]["selector"]),
+        "name": workload["metadata"]["name"],
+        "ready": ready.unwrap_or(0),
+        "wanted": wanted.unwrap_or(1),
+        "selector": selector(&workload["spec"]["selector"]),
         "containers": list(&template["containers"]).len() + list(&template["initContainers"]).len(),
     })
 }
@@ -353,7 +372,7 @@ mod tests {
     }
 
     #[test]
-    fn describes_a_deployment() {
+    fn describes_a_workload() {
         let raw = json!({
             "metadata": {"name": "shop"},
             "spec": {"replicas": 3, "selector": {
@@ -369,7 +388,10 @@ mod tests {
         });
         let expected = json!({"name": "shop", "ready": 2, "wanted": 3, "containers": 2,
             "selector": "app=shop,tier=web,env in (a,b),x,!y,z notin (c)"});
-        assert_eq!(deployment(&raw), expected);
+        assert_eq!(workload(&raw), expected);
+        let daemon_set =
+            workload(&json!({"status": {"numberReady": 0, "desiredNumberScheduled": 4}}));
+        assert_eq!([&daemon_set["ready"], &daemon_set["wanted"]], [0, 4]);
     }
 
     /// Hands out the pieces one by one, as a pipe does.
