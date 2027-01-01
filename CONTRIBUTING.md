@@ -16,6 +16,7 @@ runs in a normal browser, with a stand-in for the backend.
 | :--- | :--- |
 | `src` | the page, one folder per area such as `logs`, `kube` or `compare` |
 | `src-tauri` | the backend in Rust: files, `kubectl`, the terminal command and the MCP server |
+| `freelens` | the extension for Freelens, with dependencies and tests of its own |
 | `dev` | the stand-in for the backend, also used by the tests |
 | `test` | tests of single modules; `test/app` drives the whole page |
 | `docs` | the architecture documentation (arc42), published at <https://huber-and.github.io/nabuedit/> |

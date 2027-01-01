@@ -28,6 +28,23 @@ jobs:
       - run: npm run build
       - run: npm test
 
+  # The extension for Freelens has dependencies of its own.
+  freelens:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: freelens
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: freelens/package-lock.json
+      - run: npm ci
+      # Checks the types, tests and builds first.
+      - run: npm pack
+
   # Files, processes and the handover to the running app depend on the system.
   backend:
     strategy:

@@ -19,6 +19,25 @@ updates:
     patterns: ["*"]
     multi-ecosystem-group: "app"
 
+  # The extension for Freelens.
+  - package-ecosystem: "npm"
+    directory: "/freelens"
+    schedule:
+      interval: "weekly"
+    groups:
+      freelens:
+        patterns: ["*"]
+    ignore:
+      # Freelens provides them, so they follow its releases, by hand.
+      - dependency-name: "@freelensapp/extensions"
+      - dependency-name: "electron"
+      - dependency-name: "mobx"
+      - dependency-name: "mobx-react"
+      - dependency-name: "react"
+      - dependency-name: "react-dom"
+      - dependency-name: "@types/react"
+      - dependency-name: "@types/react-dom"
+
   # Only builds the documentation.
   - package-ecosystem: "npm"
     directory: "/docs"
