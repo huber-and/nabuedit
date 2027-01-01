@@ -69,6 +69,7 @@ interface Mock {
   openRequests: OpenRequest[];
   released: string[];
   tails: number[];
+  kubeconfigs: string[];
   modified: Map<string, number>;
   clipboard: string;
   answers: unknown[];

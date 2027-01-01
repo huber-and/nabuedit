@@ -66,7 +66,26 @@ pub enum OpenRequest {
 pub enum Source {
     Path(PathBuf),
     Text { title: String, text: String },
-    Kube(KubeSource),
+    Kube(InCluster),
+}
+
+/// An object, and where the cluster is described.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct InCluster {
+    #[serde(flatten)]
+    pub object: KubeSource,
+    /// Only if it is not the one of the settings. An assistant cannot choose it, since a kubeconfig names programs to start.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kubeconfig: Option<String>,
+}
+
+impl From<KubeSource> for InCluster {
+    fn from(object: KubeSource) -> Self {
+        Self {
+            object,
+            kubeconfig: None,
+        }
+    }
 }
 
 /// The same as `KubeSource` in `src/kube/kube-text.ts`.
@@ -301,22 +320,33 @@ mod tests {
     /// The page reads this form, see `OpenRequest` in `src/platform/backend.ts`.
     #[test]
     fn has_the_form_the_page_expects() {
-        let request = OpenRequest::Open {
-            source: Source::Kube(KubeSource::Deployment {
-                context: "test".into(),
-                namespace: "default".into(),
-                name: "shop".into(),
-                selector: "app=shop".into(),
-                several_containers: false,
-            }),
+        let object = KubeSource::Deployment {
+            context: "test".into(),
+            namespace: "default".into(),
+            name: "shop".into(),
+            selector: "app=shop".into(),
+            several_containers: false,
+        };
+        let request = |source: InCluster| OpenRequest::Open {
+            source: Source::Kube(source),
             line: None,
         };
+        let mut expected = json!({ "type": "open", "source": { "kube": {
+            "kind": "Deployment", "context": "test", "namespace": "default", "name": "shop",
+            "selector": "app=shop", "severalContainers": false,
+        } } });
+        let plain = request(object.clone().into());
+        assert_eq!(serde_json::to_value(plain).unwrap(), expected);
+
+        let elsewhere = request(InCluster {
+            object,
+            kubeconfig: Some("/other".into()),
+        });
+        expected["source"]["kube"]["kubeconfig"] = "/other".into();
+        assert_eq!(serde_json::to_value(&elsewhere).unwrap(), expected);
         assert_eq!(
-            serde_json::to_value(request).unwrap(),
-            json!({ "type": "open", "source": { "kube": {
-                "kind": "Deployment", "context": "test", "namespace": "default", "name": "shop",
-                "selector": "app=shop", "severalContainers": false,
-            } } })
+            serde_json::from_value::<OpenRequest>(expected).unwrap(),
+            elsewhere
         );
     }
 }

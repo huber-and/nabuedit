@@ -19,7 +19,7 @@
 // @vitest-environment jsdom
 import { emit } from '@tauri-apps/api/event';
 import { beforeEach, expect, test } from 'vitest';
-import { editor, message, mock, reset, run, settle, shown, tab, titles, type } from './start';
+import { editor, message, mock, request, reset, run, settle, shown, tab, titles, type } from './start';
 
 const dialog = (name: string) => document.querySelector<HTMLDialogElement>(`.${name}`)!;
 const button = (root: ParentNode, text: string) => [...root.querySelectorAll('button')].find((item) => item.textContent!.startsWith(text))!;
@@ -95,6 +95,34 @@ test('edits an entry, writes it after a question and keeps a backup', async () =
   tab('db (prod / default)').dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true }));
   expect(shown()).toContain('password: other-ä');
   expect(bar().hidden).toBe(true);
+});
+
+test('stays with the kubeconfig an entry came with, also when a backup is restored', async () => {
+  mock.answers.push('Ok');
+  const kube = { context: 'prod', namespace: 'default', kind: 'Secret', name: 'db', key: 'password', kubeconfig: '/other' } as const;
+  await request({ type: 'open', source: { kube } });
+  expect(bar().textContent).toContain('prod / default · /other');
+  await edit('X');
+  await run('writeEntry');
+  expect(dialog('kube-write').querySelector('dl')!.textContent).toContain('kubeconfig/other');
+  await submit();
+  expect(mock.backups[0]).toMatchObject({ place: kube });
+
+  mock.kubeconfigs.length = 0;
+  await run('kubeBackups');
+  button(dialog('kube-backups'), 'Restore').click();
+  await settle(50);
+  await submit();
+  expect(object('prod', 'Secret').data!.password).toBe(btoa('other'));
+  await run('reload');
+  await settle();
+  expect(mock.kubeconfigs.length).toBeGreaterThan(2);
+  expect(new Set(mock.kubeconfigs)).toEqual(new Set(['/other']));
+
+  // The same name from the settings is another object.
+  await openEntry('prod', 'Secrets', 'db', 'password');
+  expect(titles()).toHaveLength(2);
+  expect(mock.kubeconfigs.at(-1)).toBe('');
 });
 
 test('writes nothing when the entry was changed meanwhile, and asks again with the new state', async () => {

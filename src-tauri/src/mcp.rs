@@ -30,7 +30,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::cli::same_file;
-use crate::requests::{self, KubeSource, OpenRequest, Source};
+use crate::requests::{self, InCluster, KubeSource, OpenRequest, Source};
 use crate::{kube, kube_logs};
 
 /// Far more than a proposal needs, and little enough to pass through a file.
@@ -51,7 +51,7 @@ pub struct KubeInput {
     pub kind: Kind,
     pub name: String,
     /// One entry of a ConfigMap or Secret, such as application.yaml. Without it the whole object is shown.
-    key: Option<String>,
+    pub key: Option<String>,
     /// Container of a Pod. Only needed if it has several.
     pub container: Option<String>,
     /// For a Pod: the log of the run before the last restart, for example after a crash.
@@ -73,7 +73,7 @@ pub enum Kind {
 
 impl Kind {
     /// Has entries. Everything else has a log.
-    fn is_object(self) -> bool {
+    pub fn is_object(self) -> bool {
         matches!(self, Self::ConfigMap | Self::Secret)
     }
 }
@@ -300,7 +300,7 @@ fn name_of(source: &Source) -> String {
     let (kind, context, namespace, name, part) = match source {
         Source::Path(path) => return path.display().to_string(),
         Source::Text { title, .. } => return format!("\"{title}\""),
-        Source::Kube(source) => match source {
+        Source::Kube(source) => match &source.object {
             KubeSource::ConfigMap {
                 context,
                 namespace,
@@ -369,7 +369,7 @@ fn compare_request(input: CompareInput, cluster: &Cluster) -> Result<OpenRequest
 pub fn log_request(input: LogInput, cluster: &Cluster) -> Result<OpenRequest, String> {
     let source = match (input.path, input.kube) {
         (Some(path), None) => Source::Path(file(&path)?),
-        (None, Some(kube)) if !kube.kind.is_object() => Source::Kube(cluster.resolve(kube)?),
+        (None, Some(kube)) if !kube.kind.is_object() => Source::Kube(cluster.find(kube)?),
         (None, Some(_)) => return Err("a ConfigMap or Secret has no log".into()),
         _ => return Err("give either path or kube".into()),
     };
@@ -387,6 +387,14 @@ pub fn log_request(input: LogInput, cluster: &Cluster) -> Result<OpenRequest, St
     })
 }
 
+/// For the terminal. Files open without a request.
+pub fn object_request(input: KubeInput, cluster: &Cluster) -> Result<OpenRequest, String> {
+    Ok(OpenRequest::Open {
+        source: Source::Kube(cluster.find(input)?),
+        line: None,
+    })
+}
+
 /// Anything but a log.
 fn object_source(side: Side, cluster: &Cluster) -> Result<Source, String> {
     match (side.path, side.text, side.kube) {
@@ -398,9 +406,7 @@ fn object_source(side: Side, cluster: &Cluster) -> Result<Source, String> {
             title: side.title.unwrap_or_else(|| "Text".into()),
             text,
         }),
-        (None, None, Some(kube)) if kube.kind.is_object() => {
-            cluster.resolve(kube).map(Source::Kube)
-        }
+        (None, None, Some(kube)) if kube.kind.is_object() => cluster.find(kube).map(Source::Kube),
         (None, None, Some(_)) => Err("use show_log for a log".into()),
         _ => Err("give exactly one source".into()),
     }
@@ -423,6 +429,8 @@ fn file(path: &str) -> Result<PathBuf, String> {
 pub struct Cluster {
     kubectl: String,
     kubeconfig: String,
+    /// The kubeconfig is not the one of the settings, so the app has to be told.
+    elsewhere: bool,
 }
 
 impl Cluster {
@@ -435,7 +443,26 @@ impl Cluster {
         Self {
             kubectl: text("kubectl"),
             kubeconfig: text("kubeconfig"),
+            elsewhere: false,
         }
+    }
+
+    pub fn with_kubeconfig(self, kubeconfig: Option<String>) -> Self {
+        match kubeconfig {
+            Some(kubeconfig) => Self {
+                kubeconfig,
+                elsewhere: true,
+                ..self
+            },
+            None => self,
+        }
+    }
+
+    fn find(&self, input: KubeInput) -> Result<InCluster, String> {
+        Ok(InCluster {
+            object: self.resolve(input)?,
+            kubeconfig: self.elsewhere.then(|| self.kubeconfig.clone()),
+        })
     }
 
     fn contexts(&self) -> Result<Value, String> {
@@ -766,7 +793,7 @@ esac
             fs::set_permissions(&kubectl, fs::Permissions::from_mode(0o755)).unwrap();
             let cluster = Cluster {
                 kubectl: kubectl.to_str().unwrap().into(),
-                kubeconfig: String::new(),
+                ..Cluster::default()
             };
             (cluster, folder)
         }
@@ -825,6 +852,10 @@ esac
                     several_containers: false,
                 })
             );
+            assert_eq!(
+                cluster.find(input(Kind::Secret, "db")).unwrap().kubeconfig,
+                None
+            );
             let problem = |input| cluster.resolve(input).unwrap_err();
             assert!(problem(input(Kind::StatefulSet, "web")).contains("no StatefulSet web"));
             assert!(problem(input(Kind::Pod, "two")).contains("app, proxy"));
@@ -840,6 +871,36 @@ esac
                 ..input(Kind::Pod, "one")
             })
             .contains("test, prod"));
+            fs::remove_dir_all(folder).unwrap();
+        }
+
+        #[test]
+        fn tells_the_app_about_another_kubeconfig() {
+            let (cluster, folder) = cluster("elsewhere");
+            let config = folder.join("config");
+            fs::write(&config, "").unwrap();
+            let config = config.to_str().unwrap().to_string();
+            let cluster = cluster.with_kubeconfig(Some(config.clone()));
+            let entry = KubeInput {
+                key: Some("password".into()),
+                ..input(Kind::Secret, "db")
+            };
+            let expected = InCluster {
+                object: KubeSource::Secret {
+                    context: "test".into(),
+                    namespace: "shop".into(),
+                    name: "db".into(),
+                    key: Some("password".into()),
+                },
+                kubeconfig: Some(config),
+            };
+            assert_eq!(
+                object_request(entry, &cluster),
+                Ok(OpenRequest::Open {
+                    source: Source::Kube(expected),
+                    line: None,
+                })
+            );
             fs::remove_dir_all(folder).unwrap();
         }
 

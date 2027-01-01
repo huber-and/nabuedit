@@ -91,8 +91,8 @@ export class Kube {
     return this.call('kube_names', { ...place });
   }
 
-  pods(context: string, namespace: string, selector?: string): Promise<KubePod[]> {
-    return this.call('kube_pods', { context, namespace, selector: selector ?? null });
+  pods(context: string, namespace: string, selector?: string, kubeconfig?: string): Promise<KubePod[]> {
+    return this.call('kube_pods', { context, namespace, selector: selector ?? null }, kubeconfig);
   }
 
   deployments(context: string, namespace: string): Promise<KubeDeployment[]> {
@@ -107,7 +107,7 @@ export class Kube {
   async read(source: KubeSource, lines = this.settings().podLogLines): Promise<KubeContent> {
     if (!isLogRef(source)) return { text: await this.text(source) };
     const reader = this.logReader(source);
-    const text = reader.read(await this.call('kube_log', { request: this.logRequest(source, lines) }));
+    const text = reader.read(await this.call('kube_log', { request: this.logRequest(source, lines) }, source.kubeconfig));
     return { text, position: reader.position };
   }
 
@@ -123,7 +123,7 @@ export class Kube {
       else handlers.onEnd(event.end);
     });
     const tail = position ? MAX_LOG_LINES : this.settings().podLogLines;
-    const started = this.call('kube_follow', { request: this.logRequest(ref, tail, position), id, channel });
+    const started = this.call('kube_follow', { request: this.logRequest(ref, tail, position), id, channel }, ref.kubeconfig);
     started.catch(handlers.onFailed);
     // Stopping has to wait for the start, or it would find nothing to stop.
     return () => void started.then(() => call('kube_unfollow', { id })).catch(() => undefined);
@@ -164,8 +164,8 @@ export class Kube {
   /** Writes an entry if it still has the expected text. Otherwise returns what it has now. */
   async write(ref: KubeRef, expected: string | undefined, text: string): Promise<{ text: string | undefined } | undefined> {
     const stored = (value: string) => (ref.kind === 'Secret' ? encodeBase64(value) : value);
-    const { context, namespace, kind, name, key } = ref;
-    const change = { context, namespace, kind, name, key: key!, expected: expected === undefined ? null : stored(expected), value: stored(text) };
+    const { context, namespace, kind, name, key, kubeconfig } = ref;
+    const change = { context, namespace, kind, name, key: key!, kubeconfig: kubeconfig ?? null, expected: expected === undefined ? null : stored(expected), value: stored(text) };
     const current = await this.call('kube_write', { change });
     return current ? { text: entryText(current, key!) } : undefined;
   }
@@ -183,14 +183,14 @@ export class Kube {
     return call('delete_kube_backups');
   }
 
-  private async object({ context, namespace, kind, name }: KubeRef): Promise<KubeObject> {
-    return JSON.parse(await this.call('kube_object', { context, namespace, kind, name })) as KubeObject;
+  private async object({ context, namespace, kind, name, kubeconfig }: KubeRef): Promise<KubeObject> {
+    return JSON.parse(await this.call('kube_object', { context, namespace, kind, name }, kubeconfig)) as KubeObject;
   }
 
-  /** Adds the tools from the settings. */
-  private call<K extends KubeCommand>(command: K, ...args: {} extends Omit<BackendArgs<K>, keyof KubeTools> ? [] : [Omit<BackendArgs<K>, keyof KubeTools>]): Promise<BackendResult<K>> {
+  /** Adds the tools from the settings, or the kubeconfig an object came with. */
+  private call<K extends KubeCommand>(command: K, ...args: {} extends Omit<BackendArgs<K>, keyof KubeTools> ? [] : [Omit<BackendArgs<K>, keyof KubeTools>, kubeconfig?: string]): Promise<BackendResult<K>> {
     const { kubectl, kubeconfig } = this.settings();
-    const tools: KubeTools = { kubectl, kubeconfig };
+    const tools: KubeTools = { kubectl, kubeconfig: args[1] ?? kubeconfig };
     return (call as (command: K, args: unknown) => Promise<BackendResult<K>>)(command, { ...args[0], ...tools });
   }
 }

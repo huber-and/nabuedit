@@ -125,8 +125,8 @@ export class LogFollower {
   /** Undefined when the cluster does not answer. The log itself tells more about that. */
   private async running(): Promise<string | undefined> {
     if (this.ref.kind === 'Pod') return undefined;
-    const { context, namespace, selector } = this.ref;
-    const pods = await this.kube.pods(context, namespace, selector).catch(() => undefined);
+    const { context, namespace, selector, kubeconfig } = this.ref;
+    const pods = await this.kube.pods(context, namespace, selector, kubeconfig).catch(() => undefined);
     return pods && JSON.stringify(pods.map(({ name, containers }) => [name, containers.map(({ name: container, started }) => [container, started])]));
   }
 

@@ -14,7 +14,7 @@
 //
 // Author: Andreas Huber
 
-//! The `nabuedit` terminal command: `nabuedit --cli [--wait] [files]` or `nabuedit --cli --diff left right`.
+//! The `nabuedit` terminal command: `nabuedit --cli [--wait] [files]`, or with `--diff`, `--open` or `--log`.
 //!
 //! It hands the files to the app and, with `--wait`, returns once their tabs or the comparison are closed. For that it
 //! leaves a small file per path, or one for the comparison, that the app deletes. The app holds a lock while it runs, so the
@@ -32,11 +32,14 @@ use crate::requests::{self, OpenRequest, Source};
 
 const USAGE: &str = "Usage: nabuedit [--wait] [file ...]
        nabuedit [--wait] --diff left right
-       nabuedit --log target [--at time] [--level level]
-                [--context name] [--namespace name] [--container name]
+       nabuedit --open target [--key name] [cluster]
+       nabuedit --log target [--at time] [--level level] [--container name] [cluster]
+cluster: [--kubeconfig file] [--context name] [--namespace name]
 
   -d, --diff   compare two files
   -w, --wait   return only after the files or the comparison are closed in NabuEdit
+  -o, --open   open secret/name or configmap/name of a cluster
+      --key    only one entry of it, such as application.yaml
   -l, --log    show a log: a file, or pod/name, deployment/name, statefulset/name or daemonset/name of a cluster
       --at     go to a time, such as 10:15, \"2026-12-17 10:15\" or -15m
       --level  hide entries below DEBUG, INFO, WARN or ERROR";
@@ -109,7 +112,8 @@ enum Task {
     Help,
     Open { files: Vec<PathBuf>, wait: bool },
     Compare { files: [PathBuf; 2], wait: bool },
-    Log(Box<LogInput>),
+    Object(Box<KubeInput>, Option<String>),
+    Log(Box<LogInput>, Option<String>),
 }
 
 /// The task, or the exit code with what went wrong.
@@ -117,7 +121,10 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Task, (i32, String)> {
     let args: Vec<String> = args.collect();
     let options = args.iter().take_while(|arg| *arg != "--");
     if options.clone().any(|arg| arg == "-l" || arg == "--log") {
-        return parse_log(args);
+        return parse_target(args, true);
+    }
+    if options.clone().any(|arg| arg == "-o" || arg == "--open") {
+        return parse_target(args, false);
     }
     let mut wait = false;
     let mut diff = false;
@@ -132,10 +139,7 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Task, (i32, String)> {
             option if option.starts_with('-') && !only_files => {
                 return Err((2, format!("unknown option {option}\n{USAGE}")));
             }
-            file => match std::path::absolute(file) {
-                Ok(path) if path.is_file() => files.push(path),
-                _ => return Err((1, format!("{file}: no such file"))),
-            },
+            file => files.push(existing_file(file)?),
         }
     }
     if !diff {
@@ -150,11 +154,14 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Task, (i32, String)> {
     Ok(Task::Compare { files, wait })
 }
 
-fn parse_log(args: Vec<String>) -> Result<Task, (i32, String)> {
+/// What belongs to `--log`, or otherwise to `--open`.
+fn parse_target(args: Vec<String>, is_log: bool) -> Result<Task, (i32, String)> {
+    let command = if is_log { "--log" } else { "--open" };
     let usage = |problem: String| (2, format!("{problem}\n{USAGE}"));
     let mut target = None;
     let mut log = LogInput::default();
     let mut place = KubeInput::default();
+    let mut kubeconfig = None;
     let mut only_target = false;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
@@ -164,7 +171,7 @@ fn parse_log(args: Vec<String>) -> Result<Task, (i32, String)> {
         };
         if only_target || !arg.starts_with('-') {
             if target.replace(arg).is_some() {
-                return Err(usage("--log shows one log".into()));
+                return Err(usage(format!("{command} takes one target")));
             }
             continue;
         }
@@ -174,42 +181,79 @@ fn parse_log(args: Vec<String>) -> Result<Task, (i32, String)> {
                 continue;
             }
             "-h" | "--help" => return Ok(Task::Help),
-            "-l" | "--log" if attached.is_none() => continue,
-            "--at" => &mut log.at,
+            "-l" | "--log" if is_log && attached.is_none() => continue,
+            "-o" | "--open" if !is_log && attached.is_none() => continue,
+            "--at" if is_log => &mut log.at,
+            "--key" if !is_log => &mut place.key,
+            "--kubeconfig" => &mut kubeconfig,
             "--context" => &mut place.context,
             "--namespace" => &mut place.namespace,
-            "--container" => &mut place.container,
-            "--level" => {
+            "--container" if is_log => &mut place.container,
+            "--level" if is_log => {
                 let level = attached.or_else(|| args.next()).unwrap_or_default();
                 let known = serde_json::from_value(level.to_uppercase().into());
                 log.level = Some(known.map_err(|_| usage(format!("unknown level \"{level}\"")))?);
                 continue;
             }
-            _ => return Err(usage(format!("{arg} does not go with --log"))),
+            _ => return Err(usage(format!("{arg} does not go with {command}"))),
         };
         // A time may begin with a minus.
         let value = attached.or_else(|| args.next());
         *field = Some(value.ok_or_else(|| usage(format!("{option} needs a value")))?);
     }
-    let target = target.ok_or_else(|| usage("--log needs a file or an object".into()))?;
-    if let Some((kind, name)) = object(&target) {
+    let target = target.ok_or_else(|| usage(format!("{command} needs a target")))?;
+    let kubeconfig = kubeconfig
+        .map(|file| existing_file(&file))
+        .transpose()?
+        .map(|file| file.to_string_lossy().into_owned());
+    if !is_log {
+        let (kind, name) = object(&target)
+            .filter(|(kind, _)| kind.is_object())
+            .ok_or_else(|| {
+                usage(format!(
+                    "{target} is neither secret/name nor configmap/name"
+                ))
+            })?;
+        place.kind = kind;
+        place.name = name;
+        return Ok(Task::Object(Box::new(place), kubeconfig));
+    }
+    if let Some((kind, name)) = object(&target).filter(|(kind, _)| !kind.is_object()) {
         place.kind = kind;
         place.name = name;
         log.kube = Some(place);
-    } else if place.context.is_some() || place.namespace.is_some() || place.container.is_some() {
+    } else if [
+        &kubeconfig,
+        &place.context,
+        &place.namespace,
+        &place.container,
+    ]
+    .iter()
+    .any(|option| option.is_some())
+    {
         return Err(usage(format!("{target} is not an object of a cluster")));
     } else {
         // `log_request` checks that it exists.
         let path = std::path::absolute(&target).map_err(|error| (1, error.to_string()))?;
         log.path = Some(path.to_string_lossy().into_owned());
     }
-    Ok(Task::Log(Box::new(log)))
+    Ok(Task::Log(Box::new(log), kubeconfig))
+}
+
+/// Absolute, because the app has another current folder.
+fn existing_file(file: &str) -> Result<PathBuf, (i32, String)> {
+    match std::path::absolute(file) {
+        Ok(path) if path.is_file() => Ok(path),
+        _ => Err((1, format!("{file}: no such file"))),
+    }
 }
 
 /// `./pod/name` is a file.
 fn object(target: &str) -> Option<(Kind, String)> {
     let (kind, name) = target.split_once('/')?;
     let kind = match kind.to_lowercase().as_str() {
+        "secret" => Kind::Secret,
+        "configmap" => Kind::ConfigMap,
         "pod" => Kind::Pod,
         "deployment" => Kind::Deployment,
         "statefulset" => Kind::StatefulSet,
@@ -231,7 +275,12 @@ pub fn run(args: impl Iterator<Item = String>) -> i32 {
         }
         Ok(Task::Open { files, wait }) => open(&files, wait),
         Ok(Task::Compare { files, wait }) => compare(files, wait),
-        Ok(Task::Log(input)) => log(*input),
+        Ok(Task::Object(input, kubeconfig)) => {
+            show(kubeconfig, |cluster| mcp::object_request(*input, cluster))
+        }
+        Ok(Task::Log(input, kubeconfig)) => {
+            show(kubeconfig, |cluster| mcp::log_request(*input, cluster))
+        }
         Err((code, problem)) => {
             eprintln!("nabuedit: {problem}");
             return code;
@@ -263,10 +312,12 @@ fn compare([left, right]: [PathBuf; 2], wait: bool) -> std::io::Result<()> {
     waiting_for(&names, || requests::deliver(&request))
 }
 
-fn log(input: LogInput) -> std::io::Result<()> {
-    let request =
-        mcp::log_request(input, &Cluster::from_settings()).map_err(std::io::Error::other)?;
-    requests::deliver(&request)
+fn show(
+    kubeconfig: Option<String>,
+    request: impl FnOnce(&Cluster) -> Result<OpenRequest, String>,
+) -> std::io::Result<()> {
+    let cluster = Cluster::from_settings().with_kubeconfig(kubeconfig);
+    requests::deliver(&request(&cluster).map_err(std::io::Error::other)?)
 }
 
 /// Runs `start` and returns once the app has released all the names.
@@ -377,9 +428,56 @@ mod tests {
     }
 
     #[test]
+    fn reads_which_object_to_open() {
+        let config = std::env::temp_dir().join(format!("cli-config-{}", std::process::id()));
+        fs::write(&config, "").unwrap();
+        let config = config.to_str().unwrap();
+        let args = [
+            "--open",
+            "secret/db",
+            "--key=password",
+            "--context",
+            "c",
+            "--kubeconfig",
+            config,
+        ];
+        let Ok(Task::Object(input, kubeconfig)) = parsed(&args) else {
+            panic!("no object");
+        };
+        assert_eq!((input.kind, input.name.as_str()), (Kind::Secret, "db"));
+        assert_eq!(input.key.as_deref(), Some("password"));
+        assert_eq!(input.context.as_deref(), Some("c"));
+        assert_eq!(kubeconfig.as_deref(), Some(config));
+        assert!(matches!(
+            parsed(&["-o", "ConfigMap/app"]),
+            Ok(Task::Object(input, None)) if input.kind == Kind::ConfigMap
+        ));
+        assert!(matches!(
+            parsed(&["--log", "pod/a", "--kubeconfig", config]),
+            Ok(Task::Log(_, Some(found))) if found == config
+        ));
+        fs::remove_file(config).unwrap();
+
+        assert_eq!(parsed(&args).unwrap_err().0, 1);
+        for wrong in [
+            &["--open"][..],
+            &["--open", "a.yaml"],
+            &["--open", "pod/a"],
+            &["--open", "secret/"],
+            &["--open", "secret/a", "secret/b"],
+            &["--open", "secret/a", "--at", "10:15"],
+            &["--open", "secret/a", "--wait"],
+            &["--log", "pod/a", "--key", "k"],
+            &["--key", "k"],
+        ] {
+            assert_eq!(parsed(wrong).unwrap_err().0, 2, "{wrong:?}");
+        }
+    }
+
+    #[test]
     fn reads_which_log_to_show() {
         let log = |args: &[&str]| match parsed(args) {
-            Ok(Task::Log(input)) => input,
+            Ok(Task::Log(input, _)) => input,
             other => panic!("{other:?}"),
         };
         let input = log(&[
