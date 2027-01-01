@@ -184,6 +184,16 @@ describe('a log', () => {
     expect(titles()).toEqual(['*app · shop-7d9f-x2k4 (test / default)']);
   });
 
+  test('is read with the kubeconfig it came with', async () => {
+    mock.kubeconfigs.length = 0;
+    await request(log({ kube: { ...deployment.kube, kubeconfig: '/other' } }));
+    await run('follow');
+    await vi.waitFor(() => expect(mock.log).toContain('kube_follow'));
+    expect(mock.kubeconfigs.length).toBeGreaterThan(1);
+    expect(new Set(mock.kubeconfigs)).toEqual(new Set(['/other']));
+    await run('follow');
+  });
+
   test('of a stateful set merges its pods and can be followed', async () => {
     await request(log({ kube: { ...deployment.kube, kind: 'StatefulSet' } }, '-90s'));
     expect(titles()).toEqual(['*shop (test / default)']);

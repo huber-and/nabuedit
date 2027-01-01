@@ -86,6 +86,8 @@ const mock = {
   } as Record<string, string>,
   /** How many lines of a log were asked for. */
   tails: [] as number[],
+  /** The kubeconfig of each call that reached a cluster. */
+  kubeconfigs: [] as string[],
   follows: new Map<number, { send: (event: unknown) => void; request: Record<string, unknown> }>(),
   backups: [] as Array<{ id: string; time: number; place: Record<string, string>; object: unknown }>,
   /** Version the update check finds. */
@@ -146,11 +148,11 @@ const backend: Stub = {
     if (!found || name === 'gone') throw `Error from server (NotFound): "${name}" not found`;
     return JSON.stringify(found);
   },
-  kube_write: ({ change: { context, namespace, kind, name, key, expected, value } }) => {
+  kube_write: ({ change: { context, namespace, kind, name, key, kubeconfig, expected, value } }) => {
     if (context === 'restricted') throw 'Error from server (Forbidden): configmaps "app" is forbidden';
     const found = mock.kube[context]![namespace]!.find((item) => item.kind === kind && item.metadata.name === name)!;
     if ((found.data?.[key] ?? null) !== expected) return object(found);
-    mock.backups.unshift({ id: String(mock.backups.length), time: Date.now(), place: { context, namespace, kind, name, key }, object: object(found) });
+    mock.backups.unshift({ id: String(mock.backups.length), time: Date.now(), place: { context, namespace, kind, name, key, ...(kubeconfig !== null && { kubeconfig }) }, object: object(found) });
     (found.data ??= {})[key] = value;
     return null;
   },
@@ -178,6 +180,8 @@ mockIPC(
   (cmd, payload) => {
     const args = (payload ?? {}) as Record<string, any>;
     mock.log.push(cmd);
+    const given = args as { kubeconfig?: string; change?: { kubeconfig: string | null } } | undefined;
+    if (given?.kubeconfig !== undefined) mock.kubeconfigs.push(given.change?.kubeconfig ?? given.kubeconfig);
     switch (cmd) {
       case 'plugin:app|version':
         return '0.1.0';

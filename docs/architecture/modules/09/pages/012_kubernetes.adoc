@@ -50,6 +50,10 @@ the tab counts as unchanged, and editing starts again from what the cluster has.
 `kubectl` is searched in the `PATH` and the usual folders, since apps started from the Finder do not get the `PATH` of the
 shell. The settings can name another `kubectl` and another kubeconfig.
 
+A program that starts NabuEdit, such as a cluster browser, can have clusters of its own. So the terminal command may name a kubeconfig too. It
+belongs to the object from then on: reading, writing, following and the backup use it, because the same context name can mean another cluster
+in another file. An assistant cannot name one, since a kubeconfig can start programs.
+
 == Justification
 
 `kubectl` already knows every way of signing in, and NabuEdit handles no credentials. Whoever compares Secrets of a cluster

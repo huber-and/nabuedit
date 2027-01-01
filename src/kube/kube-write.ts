@@ -44,6 +44,7 @@ export function confirmWrite(kube: Kube, { ref, before, after, language = 'plain
     ['Namespace', ref.namespace],
     [ref.kind, ref.name],
     [t('Eintrag', 'Entry'), ref.key ?? ''],
+    ...(ref.kubeconfig === undefined ? [] : [['kubeconfig', ref.kubeconfig] as const]),
   ] as const) {
     facts.append(element('dt', '', name), element('dd', '', value));
   }

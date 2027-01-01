@@ -103,6 +103,9 @@ pub struct Change {
     kind: String,
     name: String,
     key: String,
+    /// Where the object comes from, if not from the kubeconfig of the settings. Kept in the backup, so that restoring
+    /// reaches the same cluster.
+    kubeconfig: Option<String>,
     /// What the change is based on. Nothing is written if the cluster has something else by now.
     expected: Option<String>,
     value: String,
@@ -126,6 +129,7 @@ fn write(
     change: &Change,
     backups: &Path,
 ) -> Result<Option<Value>, String> {
+    let kubeconfig = change.kubeconfig.as_deref().unwrap_or(kubeconfig);
     let (context, namespace) = (&change.context, &change.namespace);
     let path = object_path(&change.kind, &change.name)?;
     let get = reading(context, Some(namespace), &path, "--output=json");
@@ -138,9 +142,12 @@ fn write(
         format!("--namespace={namespace}"),
         "--request-timeout=20s".into(),
     ];
-    let place = json!({
+    let mut place = json!({
         "context": context, "namespace": namespace, "kind": change.kind, "name": change.name, "key": change.key,
     });
+    if let Some(kubeconfig) = &change.kubeconfig {
+        place["kubeconfig"] = kubeconfig.as_str().into();
+    }
     let mut attempts = 3;
     loop {
         let current: Value = serde_json::from_str(&run(kubectl, kubeconfig, &get, None, TIMEOUT)?)
@@ -453,6 +460,7 @@ mod tests {
             kind: "ConfigMap".into(),
             name: "app".into(),
             key: "a.yaml".into(),
+            kubeconfig: None,
             expected: expected.map(Into::into),
             value: value.into(),
         }
@@ -570,6 +578,24 @@ cat > object.json"#
             let conflict = write(&change(Some("old"), "x")).unwrap().unwrap();
             assert_eq!(conflict["data"]["a.yaml"], large.as_str());
             assert_eq!(backups(&folder), 1);
+            remove(&kubectl);
+        }
+
+        #[test]
+        fn writes_to_the_cluster_the_object_came_from() {
+            let (kubectl, folder) = cluster("elsewhere", "");
+            let kubectl_path = kubectl.to_str().unwrap();
+            let change = Change {
+                kubeconfig: Some(kubectl_path.into()),
+                ..change(Some("old"), "new")
+            };
+            // The kubeconfig of the settings would fail.
+            let result = super::write(kubectl_path, "/missing", &change, &folder.join("backups"));
+            assert_eq!(result, Ok(None));
+            let backup = fs::read_dir(folder.join("backups")).unwrap().next();
+            let backup = fs::read(backup.unwrap().unwrap().path()).unwrap();
+            let backup: Value = serde_json::from_slice(&backup).unwrap();
+            assert_eq!(backup["place"]["kubeconfig"], kubectl_path);
             remove(&kubectl);
         }
 

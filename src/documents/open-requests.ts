@@ -61,7 +61,7 @@ export function createOpenRequests(app: App, parts: { documents: Documents; comp
     if (!shown && request.type === 'compare' && request.token) void call('release_waiters', { path: request.token });
   }
 
-  /** The choice of the user is what allows to decode a Secret. Here an assistant has made it. */
+  /** The choice of the user is what allows to decode a Secret. Here another program has made it. */
   async function mayShow(request: OpenRequest): Promise<boolean> {
     const sources = request.type === 'compare' ? [request.left, request.right] : [request.source];
     const secrets = sources.flatMap((source) => ('kube' in source && source.kube.kind === 'Secret' ? [describeObject(source.kube)] : []));

@@ -48,6 +48,8 @@ export type KubeLogEvent = { readonly text: string } | { readonly end: string | 
 
 export interface KubeChange extends KubePlace {
   readonly key: string;
+  /** Where the object comes from. Null for the kubeconfig of the settings. */
+  readonly kubeconfig: string | null;
   /** Null when the entry should not exist yet. */
   readonly expected: string | null;
   readonly value: string;

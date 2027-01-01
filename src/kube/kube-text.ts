@@ -23,8 +23,13 @@ import { encodeBytes } from '../format/transform';
 export const KUBE_KINDS = ['ConfigMap', 'Secret'] as const;
 export type KubeKind = (typeof KUBE_KINDS)[number];
 
+/** Where the cluster is described, unless in the kubeconfig of the settings. Only the terminal names another one. */
+interface KubeOrigin {
+  readonly kubeconfig?: string;
+}
+
 /** Names an object of a cluster, or with `key` a single entry of it. */
-export interface KubeRef {
+export interface KubeRef extends KubeOrigin {
   readonly context: string;
   readonly namespace: string;
   readonly kind: KubeKind;
@@ -33,7 +38,7 @@ export interface KubeRef {
 }
 
 /** Names the log of a container. */
-export interface PodLogRef {
+export interface PodLogRef extends KubeOrigin {
   readonly context: string;
   readonly namespace: string;
   readonly kind: 'Pod';
@@ -45,7 +50,7 @@ export interface PodLogRef {
 }
 
 /** Names the common log of all pods of a deployment, a stateful set or a daemon set. */
-export interface WorkloadLogRef {
+export interface WorkloadLogRef extends KubeOrigin {
   readonly context: string;
   readonly namespace: string;
   readonly kind: 'Deployment' | 'StatefulSet' | 'DaemonSet';
@@ -64,9 +69,9 @@ export type KubeSource = KubeRef | KubeLogRef;
 export const isLogRef = (source: KubeSource | undefined): source is KubeLogRef => source !== undefined && source.kind !== 'ConfigMap' && source.kind !== 'Secret';
 
 export function describeObject(source: KubeSource): string {
-  const { kind, name, context, namespace } = source;
+  const { kind, name, context, namespace, kubeconfig } = source;
   const part = source.kind === 'Pod' ? source.container : source.key;
-  return `${kind} ${name}${part === undefined ? '' : ` › ${part}`}${previousRun(source)} (${context} / ${namespace})`;
+  return `${kind} ${name}${part === undefined ? '' : ` › ${part}`}${previousRun(source)} (${context} / ${namespace}${kubeconfig === undefined ? '' : ` · ${kubeconfig}`})`;
 }
 /** The title of a tab, with the part that tells most in front. */
 export function titleOf(source: KubeSource): string {

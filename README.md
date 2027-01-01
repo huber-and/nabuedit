@@ -85,14 +85,23 @@ exec /Applications/NabuEdit.app/Contents/MacOS/nabuedit --cli "$@"
 
 `nabuedit --diff left.yaml right.yaml` compares two files. With `--wait` it returns once the comparison is closed.
 
+`nabuedit --open` opens a Secret or ConfigMap of a cluster, with `--key` only one entry of it. An entry can then be edited and written
+back. Before a Secret is read, NabuEdit asks:
+
+```sh
+nabuedit --open secret/db --key password --context test --namespace default
+```
+
 `nabuedit --log app.log --at 10:15` shows a log at a point in time. Instead of a file it can be the log of a cluster:
 
 ```sh
 nabuedit --log deployment/shop --context test --namespace default --at -15m --level WARN
 ```
 
-`pod/…`, `statefulset/…` and `daemonset/…` work as well. A pod with several containers needs `--container`. Without a context or
-namespace, the current ones of the kubeconfig in the settings apply.
+`pod/…`, `statefulset/…` and `daemonset/…` work as well. A pod with several containers needs `--container`.
+
+Without a context or namespace, the current ones of the kubeconfig in the settings apply. `--kubeconfig` names another file for
+`--open` and `--log`. The tab stays with that file, also when an entry is written or restored from a backup.
 
 ## From an AI assistant
 
