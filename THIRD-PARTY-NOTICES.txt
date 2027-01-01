@@ -200,8 +200,8 @@ regexp-to-ast 0.5.0 (MIT) https://www.npmjs.com/package/regexp-to-ast
 reqwest 0.13.5 (MIT OR Apache-2.0) https://crates.io/crates/reqwest
 rfd 0.18.0 (MIT) https://crates.io/crates/rfd
 ring 0.17.14 (Apache-2.0 AND ISC) https://crates.io/crates/ring
-rmcp 3.17.0 (Apache-2.0) https://crates.io/crates/rmcp
-rmcp-macros 3.17.0 (Apache-2.0) https://crates.io/crates/rmcp-macros
+rmcp 3.17.1 (Apache-2.0) https://crates.io/crates/rmcp
+rmcp-macros 3.17.1 (Apache-2.0) https://crates.io/crates/rmcp-macros
 rustc-hash 2.1.4 (Apache-2.0 OR MIT) https://crates.io/crates/rustc-hash
 rustix 1.1.6 (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT) https://crates.io/crates/rustix
 rustls 0.23.49 (Apache-2.0 OR ISC OR MIT) https://crates.io/crates/rustls
@@ -274,7 +274,7 @@ time-core 0.1.9 (MIT OR Apache-2.0) https://crates.io/crates/time-core
 time-macros 0.2.32 (MIT OR Apache-2.0) https://crates.io/crates/time-macros
 tinystr 0.8.5 (Unicode-3.0) https://crates.io/crates/tinystr
 tinyvec 1.13.3 (Zlib OR Apache-2.0 OR MIT) https://crates.io/crates/tinyvec
-tokio 1.55.0 (MIT) https://crates.io/crates/tokio
+tokio 1.55.1 (MIT) https://crates.io/crates/tokio
 tokio-macros 2.7.2 (MIT) https://crates.io/crates/tokio-macros
 tokio-rustls 0.26.6 (MIT OR Apache-2.0) https://crates.io/crates/tokio-rustls
 tokio-util 0.7.20 (MIT) https://crates.io/crates/tokio-util
@@ -15774,7 +15774,7 @@ OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ================================================================================
-rmcp 3.17.0, rmcp-macros 3.17.0
+rmcp 3.17.1, rmcp-macros 3.17.1
 ================================================================================
 
 The MCP project is undergoing a licensing transition from the MIT License to the Apache License, Version 2.0 ("Apache-2.0"). All new code and specification contributions to the project are licensed under Apache-2.0. Documentation contributions (excluding specifications) are licensed under CC-BY-4.0.
@@ -17115,7 +17115,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-tokio 1.55.0, tokio-util 0.7.20
+tokio 1.55.1, tokio-util 0.7.20
 ================================================================================
 
 MIT License
