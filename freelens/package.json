@@ -1,6 +1,6 @@
 {
   "name": "@huber-and/freelens-nabuedit",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Opens Secrets, ConfigMaps and logs from Freelens in the NabuEdit text editor",
   "license": "Apache-2.0",
   "author": "Andreas Huber",
