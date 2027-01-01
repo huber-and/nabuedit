@@ -16,6 +16,7 @@ include::example$containers.puml[]
 | *Backend* | Rust, Tauri 2 | Window, native menu, dialogs, files, recent files, updates, files handed over by the system.
 | *Terminal command* | Rust, the same executable with `--cli` | Hands files and comparisons to the app and waits for them.
 | *MCP server* | Rust, the same executable with `--mcp` | Takes requests of an AI assistant and hands them to the app. Lists names from clusters.
+| *Extension for Freelens* | TypeScript, React of Freelens | Lives in `freelens/` and runs in Freelens. Adds menu items that start the terminal command with the names of an object and its kubeconfig.
 |===
 
 == Level 2: The page

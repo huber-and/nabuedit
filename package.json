@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "vitest run",
+    "test": "vitest run --dir test",
     "licenses": "node scripts/third-party.mjs",
     "tauri": "tauri"
   },

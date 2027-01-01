@@ -1,0 +1,45 @@
+{
+  "name": "@huber-and/freelens-nabuedit",
+  "version": "0.2.0",
+  "description": "Opens Secrets, ConfigMaps and logs from Freelens in the NabuEdit text editor",
+  "license": "Apache-2.0",
+  "author": "Andreas Huber",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/huber-and/nabuedit.git",
+    "directory": "freelens"
+  },
+  "keywords": ["freelens", "extension", "kubernetes", "secrets", "nabuedit"],
+  "type": "module",
+  "main": "dist/main.js",
+  "renderer": "dist/renderer.js",
+  "files": ["dist/**/*"],
+  "engines": {
+    "node": ">= 24.0.0",
+    "freelens": "^2.2.0"
+  },
+  "scripts": {
+    "build": "vite build && vite build --mode main",
+    "check": "tsc -p src/main && tsc -p src/renderer && tsc -p src/common && tsc -p src && tsc -p .",
+    "test": "vitest run",
+    "prepack": "npm run check && npm test && npm run build"
+  },
+  "devDependencies": {
+    "@freelensapp/extensions": "2.2.0",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "electron": "44.13.3",
+    "jsdom": "31.3.0",
+    "mobx": "7.1.8",
+    "mobx-react": "10.0.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "7.0.2",
+    "vite": "8.4.4",
+    "vitest": "5.1.2"
+  }
+}

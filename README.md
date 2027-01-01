@@ -103,6 +103,11 @@ nabuedit --log deployment/shop --context test --namespace default --at -15m --le
 Without a context or namespace, the current ones of the kubeconfig in the settings apply. `--kubeconfig` names another file for
 `--open` and `--log`. The tab stays with that file, also when an entry is written or restored from a backup.
 
+## From Freelens
+
+The extension for [Freelens](https://freelens.app) opens Secrets, ConfigMaps and logs from there in NabuEdit. It comes with each
+release, see [its README](freelens/README.md).
+
 ## From an AI assistant
 
 NabuEdit brings a server for the [Model Context Protocol](https://modelcontextprotocol.io). It is the app itself, started
@@ -253,7 +258,8 @@ preview in `docs/target/architecture`. A push to `main` publishes changes. The d
 
 After changing dependencies, run `npm run licenses` to renew `THIRD-PARTY-NOTICES.txt`. It ships with the app.
 
-To release, push a tag such as `v0.1.0`. GitHub Actions attaches the installers to a draft release.
+To release, push a tag such as `v0.1.0`. GitHub Actions attaches the installers and the extension
+for Freelens to a draft release. The extension has the same version, in `freelens/package.json`.
 Publishing the draft offers it to the installed apps. Updates are signed: the private key and its password are the
 repository secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, the public key is in
 `src-tauri/tauri.conf.json`. Without the same private key, installed apps accept no further updates.
