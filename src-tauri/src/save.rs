@@ -25,11 +25,13 @@ use std::collections::hash_map::RandomState;
 use std::fs::{self, File, OpenOptions};
 use std::hash::{BuildHasher, Hasher};
 use std::io::{self, ErrorKind, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_fs::FsExt;
+
+use crate::kube_tools;
 
 /// The path comes percent-encoded in a header, because the body holds the bytes.
 #[tauri::command(async)]
@@ -39,7 +41,12 @@ pub fn save_file(app: AppHandle, request: Request) -> Result<(), String> {
         .decode_utf8()
         .map_err(|error| error.to_string())?;
     let path = Path::new(path.as_ref());
-    if !app.fs_scope().is_allowed(path) && !is_settings_file(&app, path) {
+    // The page has no use for it, and it could lead around the checks below.
+    if path.components().any(|part| part == Component::ParentDir) {
+        return Err(format!("no access to {}", path.display()));
+    }
+    let is_settings = is_settings_file(&app, path);
+    if !app.fs_scope().is_allowed(path) && !is_settings {
         return Err(format!("no access to {}", path.display()));
     }
     let bytes = match request.body() {
@@ -49,13 +56,24 @@ pub fn save_file(app: AppHandle, request: Request) -> Result<(), String> {
             serde_json::from_value::<Vec<u8>>(json.clone()).map_err(|error| error.to_string())?,
         ),
     };
+    if is_settings {
+        let german = request.headers().get("locale").is_some_and(|it| it == "de");
+        kube_tools::confirm(&app, path, &bytes, german)?;
+    }
     write(path, &bytes).map_err(|error| error.to_string())
 }
 
 fn is_settings_file(app: &AppHandle, path: &Path) -> bool {
     app.path()
         .app_config_dir()
-        .is_ok_and(|directory| path == directory.join("settings.json"))
+        .is_ok_and(|directory| is_settings_in(&directory, path))
+}
+
+/// Also when the path is spelled in another way, as most systems ignore case and follow links.
+fn is_settings_in(directory: &Path, path: &Path) -> bool {
+    let settings = directory.join("settings.json");
+    path == settings
+        || matches!((fs::canonicalize(path), fs::canonicalize(settings)), (Ok(a), Ok(b)) if a == b)
 }
 
 pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {

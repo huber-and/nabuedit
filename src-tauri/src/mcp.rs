@@ -20,8 +20,8 @@
 //! The assistant asks, the app shows. No content of a file, an object or a log goes back. The one thing the assistant
 //! can read are names from a cluster, because it has to name what it wants to show. Nothing is ever changed.
 
+use std::env;
 use std::path::{Path, PathBuf};
-use std::{env, fs};
 
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{Implementation, ServerCapabilities, ServerConfig};
@@ -30,6 +30,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::cli::same_file;
+use crate::kube_tools::Tools;
 use crate::requests::{self, InCluster, KubeSource, OpenRequest, Source};
 use crate::{kube, kube_logs};
 
@@ -130,7 +131,7 @@ pub struct LogInput {
     to: Option<String>,
     /// Hides entries below this level.
     pub level: Option<Level>,
-    /// Shows only entries with this text, or matching a regular expression written as /…/ or /…/i.
+    /// Shows only entries with this text. Ignores case. No regular expressions.
     query: Option<String>,
 }
 
@@ -173,6 +174,8 @@ impl Server {
     )]
     async fn compare(&self, Parameters(input): Parameters<CompareInput>) -> Result<String, String> {
         blocking(move || {
+            checked(input.left.path.as_deref())?;
+            checked(input.right.path.as_deref())?;
             let request = compare_request(input, &Cluster::from_settings())?;
             show(&request)
         })
@@ -190,6 +193,7 @@ impl Server {
     )]
     async fn open(&self, Parameters(input): Parameters<OpenInput>) -> Result<String, String> {
         blocking(move || {
+            checked(input.path.as_deref())?;
             let source = Side {
                 path: input.path,
                 kube: input.kube,
@@ -214,7 +218,14 @@ impl Server {
         )
     )]
     async fn show_log(&self, Parameters(input): Parameters<LogInput>) -> Result<String, String> {
-        blocking(move || show(&log_request(input, &Cluster::from_settings())?)).await
+        blocking(move || {
+            checked(input.path.as_deref())?;
+            if input.query.as_deref().is_some_and(is_pattern) {
+                return Err("query takes plain text, not a regular expression".into());
+            }
+            show(&log_request(input, &Cluster::from_settings())?)
+        })
+        .await
     }
 
     #[tool(
@@ -366,6 +377,16 @@ fn compare_request(input: CompareInput, cluster: &Cluster) -> Result<OpenRequest
     })
 }
 
+/// What the filter bar takes for a regular expression, see `parseQuery` in `src/logs/log-filter.ts`. The user may use
+/// one, but an unfortunate one stops the app, and the assistant must not be able to do that.
+fn is_pattern(query: &str) -> bool {
+    query
+        .trim()
+        .strip_prefix('/')
+        .and_then(|rest| rest.strip_suffix("/i").or(rest.strip_suffix('/')))
+        .is_some_and(|pattern| !pattern.is_empty())
+}
+
 pub fn log_request(mut input: LogInput, cluster: &Cluster) -> Result<OpenRequest, String> {
     let source = match (input.path.take(), input.kube.take()) {
         (Some(path), None) => Source::Path(file(&path)?),
@@ -417,6 +438,25 @@ fn object_source(side: Side, cluster: &Cluster) -> Result<Source, String> {
     }
 }
 
+/// Starts with two separators, as `\\\\server\\share` does, and the other spellings of Windows for what is no local path.
+fn is_network_path(path: &Path) -> bool {
+    let path = path.to_string_lossy();
+    let mut chars = path.chars();
+    let mut separator = || matches!(chars.next(), Some('/' | '\\'));
+    separator() && separator()
+}
+
+/// For the assistant only.
+fn checked(path: Option<&str>) -> Result<(), String> {
+    // Windows signs in to the server as soon as somebody looks at the path, and the assistant may be misled.
+    match path {
+        Some(path) if cfg!(windows) && is_network_path(&kube::expand_home(path)) => {
+            Err(format!("not a local path: {path}"))
+        }
+        _ => Ok(()),
+    }
+}
+
 fn file(path: &str) -> Result<PathBuf, String> {
     let path = kube::expand_home(path);
     // The assistant and this process need not agree on the current folder.
@@ -432,22 +472,17 @@ fn file(path: &str) -> Result<PathBuf, String> {
 /// The tools the app uses as well, so that both see the same clusters.
 #[derive(Default)]
 pub struct Cluster {
-    kubectl: String,
-    kubeconfig: String,
+    tools: Tools,
     /// The kubeconfig is not the one of the settings, so the app has to be told.
     elsewhere: bool,
 }
 
 impl Cluster {
     pub fn from_settings() -> Self {
-        let settings: Value = settings_file()
-            .and_then(|path| fs::read(path).ok())
-            .and_then(|json| serde_json::from_slice(&json).ok())
-            .unwrap_or_default();
-        let text = |key: &str| settings[key].as_str().unwrap_or_default().to_string();
         Self {
-            kubectl: text("kubectl"),
-            kubeconfig: text("kubeconfig"),
+            tools: settings_file()
+                .map(|file| Tools::in_file(&file))
+                .unwrap_or_default(),
             elsewhere: false,
         }
     }
@@ -455,9 +490,11 @@ impl Cluster {
     pub fn with_kubeconfig(self, kubeconfig: Option<String>) -> Self {
         match kubeconfig {
             Some(kubeconfig) => Self {
-                kubeconfig,
+                tools: Tools {
+                    kubeconfig,
+                    ..self.tools
+                },
                 elsewhere: true,
-                ..self
             },
             None => self,
         }
@@ -466,43 +503,25 @@ impl Cluster {
     fn find(&self, input: KubeInput) -> Result<InCluster, String> {
         Ok(InCluster {
             object: self.resolve(input)?,
-            kubeconfig: self.elsewhere.then(|| self.kubeconfig.clone()),
+            kubeconfig: self.elsewhere.then(|| self.tools.kubeconfig.clone()),
         })
     }
 
     fn contexts(&self) -> Result<Value, String> {
-        kube::kube_contexts(self.kubectl.clone(), self.kubeconfig.clone())
+        kube::contexts(&self.tools)
     }
 
     fn names(&self, context: &str, namespace: &str, kind: &str) -> Result<Vec<String>, String> {
-        kube::kube_names(
-            self.kubectl.clone(),
-            self.kubeconfig.clone(),
-            context.into(),
-            namespace.into(),
-            kind.into(),
-        )
+        kube::names(&self.tools, context, namespace, kind)
     }
 
     fn pods(&self, context: &str, namespace: &str) -> Result<Vec<Value>, String> {
-        kube_logs::kube_pods(
-            self.kubectl.clone(),
-            self.kubeconfig.clone(),
-            context.into(),
-            namespace.into(),
-            None,
-        )
+        kube_logs::pods(&self.tools, context, namespace, None)
     }
 
     fn workloads(&self, context: &str, namespace: &str, kind: Kind) -> Result<Vec<Value>, String> {
         let resource = format!("{kind:?}s.apps").to_lowercase();
-        kube_logs::workloads(
-            &self.kubectl,
-            &self.kubeconfig,
-            context,
-            namespace,
-            &resource,
-        )
+        kube_logs::workloads(&self.tools, context, namespace, &resource)
     }
 
     /// Fills in the current context and its namespace.
@@ -667,11 +686,7 @@ fn list(input: ListInput, cluster: &Cluster) -> Result<Value, String> {
             None => cluster.contexts(),
             Some(context) => {
                 let (context, _) = cluster.place(Some(context), None)?;
-                let namespaces = kube::kube_namespaces(
-                    cluster.kubectl.clone(),
-                    cluster.kubeconfig.clone(),
-                    context.clone(),
-                )?;
+                let namespaces = kube::namespaces(&cluster.tools, &context)?;
                 Ok(json!({ "context": context, "namespaces": namespaces }))
             }
         };
@@ -683,14 +698,7 @@ fn list(input: ListInput, cluster: &Cluster) -> Result<Value, String> {
         if !is_object {
             return Err("only a ConfigMap or Secret has entries".into());
         }
-        let object = kube::kube_object(
-            cluster.kubectl.clone(),
-            cluster.kubeconfig.clone(),
-            context.clone(),
-            namespace.clone(),
-            kind_name.clone(),
-            name.clone(),
-        )?;
+        let object = kube::object(&cluster.tools, &context, &namespace, &kind_name, &name)?;
         let object: Value = serde_json::from_str(&object).map_err(|error| error.to_string())?;
         return Ok(
             json!({ "context": context, "namespace": namespace, "kind": kind_name, "name": name, "keys": keys(&object) }),
@@ -741,6 +749,29 @@ mod tests {
     }
 
     #[test]
+    fn knows_what_an_assistant_must_not_name() {
+        for path in [
+            r"\\server\x",
+            "//server/x",
+            r"\/server\x",
+            r"\\?\UNC\s\x",
+            r"\\.\pipe\x",
+        ] {
+            assert!(is_network_path(Path::new(path)), "{path}");
+        }
+        for path in [r"C:\x", "/x", "x", ""] {
+            assert!(!is_network_path(Path::new(path)), "{path}");
+        }
+        assert_eq!(checked(Some(r"\\server\x")).is_err(), cfg!(windows));
+        for query in ["/(a+)+$/", "/x/i", " /x/ "] {
+            assert!(is_pattern(query), "{query}");
+        }
+        for query in ["/", "//", "/api/orders", "a/b/", ""] {
+            assert!(!is_pattern(query), "{query}");
+        }
+    }
+
+    #[test]
     fn takes_exactly_one_source_that_exists() {
         let cluster = Cluster::default();
         let text = |text: &str| Side {
@@ -773,6 +804,7 @@ mod tests {
     #[cfg(unix)]
     mod with_a_script {
         use super::*;
+        use std::fs;
         use std::os::unix::fs::PermissionsExt;
 
         /// Stands in for kubectl.
@@ -797,7 +829,10 @@ esac
             fs::write(&kubectl, script).unwrap();
             fs::set_permissions(&kubectl, fs::Permissions::from_mode(0o755)).unwrap();
             let cluster = Cluster {
-                kubectl: kubectl.to_str().unwrap().into(),
+                tools: Tools {
+                    kubectl: kubectl.to_str().unwrap().into(),
+                    ..Tools::default()
+                },
                 ..Cluster::default()
             };
             (cluster, folder)

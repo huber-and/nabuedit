@@ -87,7 +87,11 @@ const mock = {
   /** How many lines of a log were asked for. */
   tails: [] as number[],
   /** The kubeconfig of each call that reached a cluster. */
-  kubeconfigs: [] as string[],
+  kubeconfigs: [] as Array<string | null>,
+  /** Whether the user agrees to new paths for kubectl. */
+  agrees: true,
+  /** How many texts of `nabuedit --log -` were dealt with. */
+  readOn: 0,
   /** The connections of `nabuedit --log -` by their address. */
   streams: new Map<string, (event: unknown) => void>(),
   follows: new Map<number, { send: (event: unknown) => void; request: Record<string, unknown> }>(),
@@ -103,6 +107,11 @@ const mock = {
 const storedSettings = sessionStorage.getItem('mock-settings');
 if (storedSettings) mock.files.set('/config/settings.json', new TextEncoder().encode(storedSettings));
 
+/** What the backend reads from the settings itself. */
+function kubePaths(settings: Uint8Array | undefined): { kubectl?: string; kubeconfig?: string } {
+  return settings ? JSON.parse(new TextDecoder().decode(settings)) : {};
+}
+
 const handles: Array<{ path: string; offset: number }> = [];
 
 type Stub = { [K in BackendCommand]: (args: BackendArgs<K> extends void ? Record<string, never> : BackendArgs<K>) => BackendResult<K> | Promise<BackendResult<K>> };
@@ -115,6 +124,7 @@ const backend: Stub = {
   take_open_requests: () => mock.openRequests.splice(0),
   release_waiters: ({ path }) => void mock.released.push(path),
   follow_stream: ({ address, channel }) => void mock.streams.set(address, (event) => channel.onmessage(event as LogEvent)),
+  read_on: ({ count }) => void (mock.readOn += count),
   close_stream: ({ address }) => void mock.streams.delete(address),
   font_families: () => ['Arial', 'Courier New', 'Menlo', 'Monaco', 'No Such Font', 'Zapfino'],
   restart: () => undefined,
@@ -138,8 +148,8 @@ const backend: Stub = {
     return { folder, files, problems: [] };
   },
   open_sort_formats: () => undefined,
-  kube_contexts: ({ kubectl }) => {
-    if (kubectl === '/missing') throw 'kubectl not found: /missing';
+  kube_contexts: () => {
+    if (kubePaths(mock.files.get('/config/settings.json')).kubectl === '/missing') throw 'kubectl not found: /missing';
     return { current: 'test', contexts: Object.keys(mock.kube).map((name) => ({ name, namespace: 'default' })) };
   },
   kube_namespaces: ({ context }) => {
@@ -184,8 +194,8 @@ mockIPC(
   (cmd, payload) => {
     const args = (payload ?? {}) as Record<string, any>;
     mock.log.push(cmd);
-    const given = args as { kubeconfig?: string; change?: { kubeconfig: string | null } } | undefined;
-    if (given?.kubeconfig !== undefined) mock.kubeconfigs.push(given.change?.kubeconfig ?? given.kubeconfig);
+    const given = (args.change ?? args) as { kubeconfig?: string | null };
+    if (given.kubeconfig !== undefined) mock.kubeconfigs.push(given.kubeconfig);
     switch (cmd) {
       case 'plugin:app|version':
         return '0.1.0';
@@ -264,6 +274,11 @@ const invoke = internals.invoke;
 internals.invoke = (cmd: string, args: unknown, options?: { headers?: Record<string, string> }) => {
   if (cmd !== 'save_file') return invoke(cmd, args, options);
   const path = decodeURIComponent(new Headers(options?.headers).get('path')!);
+  if (path === '/config/settings.json') {
+    const [old, next] = [kubePaths(mock.files.get(path)), kubePaths(args as Uint8Array)];
+    const isNew = (next.kubectl && next.kubectl !== old.kubectl) || (next.kubeconfig && next.kubeconfig !== old.kubeconfig);
+    if (isNew && !mock.agrees) return Promise.reject('the paths for kubectl were not confirmed');
+  }
   mock.files.set(path, args as Uint8Array);
   return Promise.resolve(null);
 };

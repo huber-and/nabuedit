@@ -80,6 +80,7 @@ still have to be checked in a browser. The stand-in serves the same typed table 
 | `kube.rs` | Runs `kubectl` to read contexts, ConfigMaps and Secrets, and to change single entries.
 | `kube_logs.rs` | Lists pods, reads their logs and follows them. Stops `kubectl` when the app ends.
 | `kube_backups.rs` | Keeps the objects from before a change until the user has them deleted.
+| `kube_tools.rs` | Which `kubectl` and kubeconfig are used. Asks the user before new ones are stored.
 | `sort_formats.rs` | Lists the own sort formats and opens their folder.
 | `cli.rs` | The terminal command, and the lock and marker files it uses to wait.
 | `requests.rs` | What the app is asked to show from outside, and the file that carries it to the running app.

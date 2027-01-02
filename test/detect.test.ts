@@ -67,6 +67,13 @@ it('maps file extensions', () => {
 });
 
 describe('languageOfFile', () => {
+  it('looks at many short lines only once', () => {
+    const start = performance.now();
+    expect(languageOfFile('/a/b.json', `[\n${'1,\n'.repeat(33_000)}1]`)).toBe('json');
+    // It took seconds when every line was a new start.
+    expect(performance.now() - start).toBeLessThan(500);
+  });
+
   it.each([
     ['/a/Dockerfile', '', 'dockerfile'],
     ['/a/Dockerfile.dev', '', 'dockerfile'],
@@ -77,6 +84,9 @@ describe('languageOfFile', () => {
     ['/a/tsconfig.base.json', '{}', 'jsonc'],
     ['/a/b.json', '{\n  // note\n  "a": 1\n}', 'jsonc'],
     ['/a/b.json', '{"url": "https://x/y"}', 'json'],
+    ['/a/b.json', '{\n"a": "\\" // x", "b": "/* y */"\n}', 'json'],
+    ['/a/b.json', '{"a": "broken // x\n}', 'json'],
+    ['/a/b.json', '{"a": 1} /* y */', 'jsonc'],
     ['/a/b.json5', '{a: 1}', 'json5'],
     ['/chart/templates/deployment.yaml', 'kind: Deployment', 'helm'],
     ['/a/values.yaml', 'name: {{ .Release.Name }}', 'helm'],

@@ -20,6 +20,7 @@ mod cli;
 mod kube;
 mod kube_backups;
 mod kube_logs;
+mod kube_tools;
 #[cfg(target_os = "macos")]
 mod macos_quit;
 mod mcp;
@@ -51,12 +52,15 @@ fn set_unsaved(unsaved: bool) {
     UNSAVED.store(unsaved, Ordering::Relaxed);
 }
 
-/// Hands over the requests and lets the page access exactly the files they name.
+/// Hands over the requests and lets the page access exactly the files and kubeconfigs they name.
 #[tauri::command]
 fn take_open_requests(app: AppHandle, requests: State<OpenRequests>) -> Vec<OpenRequest> {
     let requests = std::mem::take(&mut *requests.0.lock().unwrap());
     for path in requests.iter().flat_map(OpenRequest::paths) {
         let _ = app.fs_scope().allow_file(path);
+    }
+    for kubeconfig in requests.iter().flat_map(OpenRequest::kubeconfigs) {
+        app.state::<kube_tools::Kubeconfigs>().allow(kubeconfig);
     }
     requests
 }
@@ -136,12 +140,14 @@ fn main() {
         .manage(OpenRequests::default())
         .manage(recent::RecentFiles::default())
         .manage(kube_logs::Follows::default())
+        .manage(kube_tools::Kubeconfigs::default())
         .manage(stream::Streams::default())
         .invoke_handler(tauri::generate_handler![
             set_unsaved,
             take_open_requests,
             release_waiters,
             stream::follow_stream,
+            stream::read_on,
             stream::close_stream,
             font_families,
             restart,

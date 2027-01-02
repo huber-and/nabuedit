@@ -154,17 +154,31 @@ impl OpenRequest {
 
     /// The files the page needs access to.
     pub fn paths(&self) -> Vec<&Path> {
-        let sources = match self {
-            Self::Open { source, .. } | Self::Log { source, .. } => vec![source],
-            Self::Compare { left, right, .. } => vec![left, right],
-        };
-        sources
+        self.sources()
             .into_iter()
             .filter_map(|source| match source {
                 Source::Path(path) => Some(path.as_path()),
                 _ => None,
             })
             .collect()
+    }
+
+    /// The kubeconfigs the page needs for the objects.
+    pub fn kubeconfigs(&self) -> Vec<&str> {
+        self.sources()
+            .into_iter()
+            .filter_map(|source| match source {
+                Source::Kube(object) => object.kubeconfig.as_deref(),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn sources(&self) -> Vec<&Source> {
+        match self {
+            Self::Open { source, .. } | Self::Log { source, .. } => vec![source],
+            Self::Compare { left, right, .. } => vec![left, right],
+        }
     }
 
     /// Where a command waits with the lines of a log.
@@ -363,6 +377,7 @@ mod tests {
             object,
             kubeconfig: Some("/other".into()),
         });
+        assert_eq!(elsewhere.kubeconfigs(), ["/other"]);
         expected["source"]["kube"]["kubeconfig"] = "/other".into();
         assert_eq!(serde_json::to_value(&elsewhere).unwrap(), expected);
         assert_eq!(

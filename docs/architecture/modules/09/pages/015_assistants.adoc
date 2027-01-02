@@ -24,6 +24,10 @@ The user's choice is the permission elsewhere (xref:004_file_access.adoc[ADR-NAB
 the app *asks before it reads a Secret*. A path named by an assistant gives the page access to that file, but not the
 assistant. *Nothing is written* for an assistant, neither to files nor to clusters.
 
+What an assistant asks for must not do harm either. On Windows it can only name *local paths*, because Windows signs in to the server of a
+network path as soon as somebody looks at it. The filter of a log takes *plain text* only, because an
+unfortunate regular expression stops the app. The user and the terminal can use both.
+
 Requests reach the running app as a *file in the temporary folder*, handed over by the system like any other file. Only files in
 that folder count as requests. They are readable only by the user and deleted once they are read.
 

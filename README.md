@@ -150,6 +150,7 @@ clients take the same command and argument. Then ask, for example, *“Compare t
 - NabuEdit asks before it reads a Secret for an assistant. Nothing is ever written to a cluster this way.
 - A text of the assistant is read-only. The arrows copy differences from it into the file beside it, and you decide whether to save.
 - With a point in time, up to 200,000 lines of a pod's log are read instead of 5000, which can take a moment.
+- The assistant can filter a log by plain text only, and on Windows it cannot name files on network shares.
 - Times are compared as the log writes them. Without a date, the first day that fits is taken.
 
 ## Settings
@@ -157,6 +158,8 @@ clients take the same command and argument. Then ask, for example, *“Compare t
 The dialog covers the language, appearance, line wrapping (at the window edge or at a column of your choice),
 indentation, the line width for formatting, the sort formats, clean-ups on save, comparing, following
 logs and folding their stack traces, the paths to `kubectl` and the kubeconfig, and the hex view. The values are stored in `settings.json` in the app's config folder.
+
+A new path to `kubectl` or a kubeconfig has to be confirmed in a dialog of the system, because both can start programs.
 
 ## Good to know
 

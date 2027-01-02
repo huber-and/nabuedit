@@ -47,16 +47,31 @@ export function createSettingsFlow(app: App, parts: { appearance: Appearance; so
     const next = await editSettings(app.settings, await monospaceFonts(), { sorting: await parts.sortFormats.panel() });
     if (next) {
       const newLanguage = chooseLocale(next.language, navigator.languages) !== locale();
-      appearance.applySettings(next);
-      await writeSettings(next);
+      const stored = await store(next);
+      appearance.applySettings(stored);
       if (!next.recentFiles) await parts.recentFiles().clear();
-      statusBar.info(
+      if (stored !== next) statusBar.error(t('Gesichert, aber ohne die neuen Pfade für kubectl und kubeconfig.', 'Saved, but without the new paths for kubectl and the kubeconfig.'));
+      else statusBar.info(
         newLanguage
           ? t('Die Sprache wechselt beim nächsten Start.', 'The language changes at the next start.')
           : t('Einstellungen gesichert', 'Settings saved'),
       );
     }
     parts.focus();
+  }
+
+  /** The backend asks before it stores new paths for programs. If the user refuses, the old ones stay. */
+  async function store(next: Settings): Promise<Settings> {
+    try {
+      await writeSettings(next);
+      return next;
+    } catch (error) {
+      const { kubectl, kubeconfig } = app.settings;
+      if (next.kubectl === kubectl && next.kubeconfig === kubeconfig) throw error;
+      const kept = { ...next, kubectl, kubeconfig };
+      await writeSettings(kept);
+      return kept;
+    }
   }
 
   /** Changes settings and stores them. */

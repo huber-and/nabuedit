@@ -36,7 +36,7 @@ const ARRIVING_MS = 3000;
 /** Following a growing file, the log of a pod or the lines of another program. */
 export function createLogFollowing(app: App, view: DocumentView, lens: LogLens, kube: Kube, reload: (tab: DocumentTab) => Promise<void>) {
   const { editor, statusBar, tabs, updateStatus } = app;
-  const { showDocument, isAtEnd, scrollToEnd } = view;
+  const { showDocument, isAtEnd, scrollToEnd, foldTraces } = view;
   const { appendLines, buildView, goToTime, refreshView } = lens;
 
   function startFollowing(tab: DocumentTab, checkHead = true): void {
@@ -141,7 +141,18 @@ export function createLogFollowing(app: App, view: DocumentView, lens: LogLens, 
     const atEnd = tab === tabs.active && isAtEnd();
     const height = inView ? editor.getTopForLineNumber(count + 1) : 0;
     const top = editor.getScrollTop();
-    model.applyEdits([{ range: new monaco.Range(1, 1, count + 1, 1), text: '' }]);
+    const old = new monaco.Range(1, 1, count + 1, 1);
+    tab.dropped = (tab.dropped ?? 0) + model.getValueLengthInRange(old);
+    model.applyEdits([{ range: old, text: '' }]);
+    // A text that was scrolled to some place is disturbed less often, because folds and the like are made anew.
+    if (tab.dropped > model.getValueLength() * (inView && !atEnd ? 4 : 1)) {
+      tab.dropped = 0;
+      const selections = inView ? editor.getSelections() : null;
+      // Monaco never frees text that was removed, only when all of it is replaced.
+      model.setValue(model.createSnapshot());
+      if (selections) editor.setSelections(selections);
+      if (inView && tab.tracesFolded) void foldTraces(true).then(() => atEnd && tab === tabs.active && scrollToEnd());
+    }
     if (tab.lens) buildView(tab);
     if (atEnd) scrollToEnd();
     else if (inView) editor.setScrollTop(Math.max(0, top - height));

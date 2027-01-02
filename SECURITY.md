@@ -44,7 +44,8 @@ user, on Windows they rely on the permissions of the user's own folders. Text th
 
 **Clusters.** NabuEdit runs the installed `kubectl` with the user's own access. It writes single entries of ConfigMaps and
 Secrets, and only after the user has seen the difference and agreed. Values are passed through the standard input, never as
-arguments. A write without that consent, or to another object than the one shown, is a security issue.
+arguments. A write without that consent, or to another object than the one shown, is a security issue. The page cannot choose
+which `kubectl` or kubeconfig is used: the backend asks the user before it stores a new path. A way around that is a security issue.
 
 **AI assistants.** With `--mcp`, NabuEdit is a server for a program the user has set up, over the standard input and output. An
 assistant may be misled by what it reads, so it is not trusted: it can show things, but gets no content of files, logs, ConfigMaps

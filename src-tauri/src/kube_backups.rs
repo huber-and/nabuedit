@@ -24,14 +24,23 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, State};
+
+use crate::kube_tools::Kubeconfigs;
 
 type Result<T> = std::result::Result<T, String>;
 
 /// All backups without the objects themselves, newest first.
 #[tauri::command(async)]
-pub fn kube_backups(app: AppHandle) -> Result<Vec<Value>> {
-    list(&folder(&app)?).map_err(|error| error.to_string())
+pub fn kube_backups(app: AppHandle, kubeconfigs: State<Kubeconfigs>) -> Result<Vec<Value>> {
+    let backups = list(&folder(&app)?).map_err(|error| error.to_string())?;
+    // Restoring needs them, also those from an earlier run of the app.
+    for backup in &backups {
+        if let Some(kubeconfig) = backup["place"]["kubeconfig"].as_str() {
+            kubeconfigs.allow(kubeconfig);
+        }
+    }
+    Ok(backups)
 }
 
 /// The object of a backup.
