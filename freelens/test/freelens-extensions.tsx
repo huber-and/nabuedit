@@ -22,6 +22,8 @@ import { vi } from 'vitest';
 /** Stands in for Freelens, as far as the tests need it. */
 const plain = ({ children, onClick }: { children?: ReactNode; onClick?: () => void }) => <div onClick={onClick}>{children}</div>;
 
+export const Common = { App: { isLinux: false } };
+
 export const Renderer = {
   Catalog: { getActiveCluster: vi.fn(() => ({ id: 'cluster-1' })) },
   Component: {
@@ -31,4 +33,6 @@ export const Renderer = {
     Notifications: { error: vi.fn() },
   },
   Ipc: class {},
+  K8sApi: { menuItemFor: vi.fn(() => ({})) },
+  LensExtension: class {},
 };

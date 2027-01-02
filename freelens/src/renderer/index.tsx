@@ -16,7 +16,7 @@
  * @author Andreas Huber
  */
 
-import { Renderer } from '@freelensapp/extensions';
+import { Common, Renderer } from '@freelensapp/extensions';
 import { objectMenuItem, PodMenuItem, workloadMenuItem } from './menu-items';
 import { NabuEditIpc } from './show';
 
@@ -27,12 +27,15 @@ export default class NabuEditRenderer extends Renderer.LensExtension {
     NabuEditIpc.createInstance(this);
   }
 
-  kubeObjectMenuItems = [
-    menuItemFor(Secret, { MenuItem: objectMenuItem('Secret') }),
-    menuItemFor(ConfigMap, { MenuItem: objectMenuItem('ConfigMap') }),
-    menuItemFor(Pod, { MenuItem: PodMenuItem }),
-    menuItemFor(Deployment, { MenuItem: workloadMenuItem('Deployment') }),
-    menuItemFor(StatefulSet, { MenuItem: workloadMenuItem('StatefulSet') }),
-    menuItemFor(DaemonSet, { MenuItem: workloadMenuItem('DaemonSet') }),
-  ];
+  // There is no NabuEdit for Linux.
+  kubeObjectMenuItems = Common.App.isLinux
+    ? []
+    : [
+        menuItemFor(Secret, { MenuItem: objectMenuItem('Secret') }),
+        menuItemFor(ConfigMap, { MenuItem: objectMenuItem('ConfigMap') }),
+        menuItemFor(Pod, { MenuItem: PodMenuItem }),
+        menuItemFor(Deployment, { MenuItem: workloadMenuItem('Deployment') }),
+        menuItemFor(StatefulSet, { MenuItem: workloadMenuItem('StatefulSet') }),
+        menuItemFor(DaemonSet, { MenuItem: workloadMenuItem('DaemonSet') }),
+      ];
 }

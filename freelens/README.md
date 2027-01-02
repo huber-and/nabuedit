@@ -14,7 +14,7 @@ decodes a Secret.
 
 - Freelens 2.2 or later
 - [NabuEdit](https://github.com/huber-and/nabuedit/releases) of the same version or later, in the usual folder of its installer, on
-  macOS or Windows
+  macOS or Windows. There is no NabuEdit for Linux, so the extension adds no menu items there
 - `kubectl`
 
 A cluster that Freelens only reaches through a proxy from its own settings does not work, because NabuEdit connects directly.

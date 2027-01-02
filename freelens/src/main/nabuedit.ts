@@ -51,8 +51,9 @@ export function findNabuEdit(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, 
   const candidates =
     platform === 'darwin'
       ? [posix.join('/Applications', inBundle), ...(env.HOME ? [posix.join(env.HOME, 'Applications', inBundle)] : [])]
-      : platform === 'win32' && env.LOCALAPPDATA
-        ? [win32.join(env.LOCALAPPDATA, 'NabuEdit', 'nabuedit.exe')]
+      : platform === 'win32'
+        ? // The folder of the setup program, then the one of the .msi.
+          [env.LOCALAPPDATA, env.ProgramFiles].filter((folder) => folder !== undefined).map((folder) => win32.join(folder, 'NabuEdit', 'nabuedit.exe'))
         : [];
   return candidates.find(exists);
 }
