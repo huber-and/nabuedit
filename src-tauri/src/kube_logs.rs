@@ -206,27 +206,37 @@ fn log_args(request: &LogRequest) -> Vec<String> {
     args
 }
 
-/// Passes on complete lines, so that neither a line nor a character is cut. Stops when `send` returns false.
+/// Cuts what arrives into complete lines, so that neither a line nor a character is torn apart.
+#[derive(Default)]
+pub struct Lines(Vec<u8>);
+
+impl Lines {
+    /// All lines that are complete by now.
+    pub fn add(&mut self, piece: &[u8]) -> Option<String> {
+        let start = self.0.len();
+        self.0.extend_from_slice(piece);
+        let last = piece.iter().rposition(|byte| *byte == b'\n')?;
+        let lines: Vec<u8> = self.0.drain(..=start + last).collect();
+        Some(String::from_utf8_lossy(&lines).into_owned())
+    }
+
+    /// A last line without an end.
+    pub fn rest(self) -> Option<String> {
+        (!self.0.is_empty()).then(|| String::from_utf8_lossy(&self.0).into_owned())
+    }
+}
+
+/// Passes on complete lines. Stops when `send` returns false.
 fn send_lines(mut pipe: impl Read, send: impl Fn(String) -> bool) {
-    let mut pending = Vec::new();
+    let mut lines = Lines::default();
     let mut buffer = vec![0; 64 * 1024];
     loop {
         let count = pipe.read(&mut buffer).unwrap_or(0);
-        pending.extend_from_slice(&buffer[..count]);
-        let end = if count == 0 {
-            pending.len()
-        } else {
-            let start = pending.len() - count;
-            let last = pending[start..].iter().rposition(|byte| *byte == b'\n');
-            last.map_or(0, |at| start + at + 1)
-        };
-        if end > 0 {
-            let lines: Vec<u8> = pending.drain(..end).collect();
-            if !send(String::from_utf8_lossy(&lines).into_owned()) {
-                return;
-            }
-        }
         if count == 0 {
+            lines.rest().map(send);
+            return;
+        }
+        if lines.add(&buffer[..count]).is_some_and(|text| !send(text)) {
             return;
         }
     }

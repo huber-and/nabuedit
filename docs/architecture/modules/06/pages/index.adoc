@@ -40,7 +40,9 @@ xref:09:011_safe_saving.adoc[ADR-NABUEDIT-011].
 
 == Following a log
 
-Only the active tab is followed. Another one catches up when it is shown.
+Only the active tab is followed. Another one catches up when it is shown. The lines of another program
+(`nabuedit --log -`) come only once, so they are also taken in the background, see
+xref:09:016_log_from_another_program.adoc[ADR-NABUEDIT-016].
 
 [plantuml, follow_log, svg]
 ....

@@ -16,6 +16,7 @@
  * @author Andreas Huber
  */
 
+import { t } from '../core/i18n';
 import type { DocumentTab } from '../core/tabs';
 import type { KubeSource } from './kube-text';
 
@@ -29,8 +30,13 @@ declare module '../core/tabs' {
   }
 }
 
-/** Whether the tab shows something from a cluster that cannot be changed now. */
-export const isLocked = (tab: DocumentTab) => tab.origin !== undefined && !tab.editing;
+/** Whether the tab shows something that cannot be changed now: from a cluster, or from a program that still sends more. */
+export const isLocked = (tab: DocumentTab) => (tab.origin !== undefined && !tab.editing) || tab.stream?.open === true;
+
+export const lockReason = (tab: DocumentTab) =>
+  tab.stream
+    ? t('Das Log kommt von einem anderen Programm und ist schreibgeschützt, bis es zu Ende ist.', 'The log comes from another program and is read-only until it ends.')
+    : t('Das Objekt aus dem Cluster ist schreibgeschützt.', 'The object from the cluster is read-only.');
 
 /** The name that tells what kind of document it is. An entry of a cluster object is often named like a file. */
 export function fileNameOf(tab: DocumentTab): string {

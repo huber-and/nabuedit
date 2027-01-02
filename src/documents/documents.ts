@@ -85,7 +85,7 @@ export function createDocuments(app: App, parts: {
   /** The empty tab of the start makes room for what was opened. */
   function removeBlank(tab: FileTab): void {
     if (tab.path !== undefined || hasUnsavedText(tab)) return;
-    if (tab.kind === 'document' && (tab.origin || parts.comparing().current?.uses(tab.model))) return;
+    if (tab.kind === 'document' && (tab.origin || tab.stream || parts.comparing().current?.uses(tab.model))) return;
     tabs.remove(tab);
   }
 

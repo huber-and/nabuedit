@@ -51,7 +51,7 @@ export function createReloading(app: App, { logs, hexView, kube }: { logs: Logs;
       const added = tab.encoding === decoded.encoding ? appendedText(tab.model, decoded.text) : undefined;
       tab.encoding = decoded.encoding;
       if (added === undefined) logs.replaceContent(tab, decoded.text);
-      else logs.appendLines(tab, added, false);
+      else void logs.appendLines(tab, added, false);
     }
     tab.stamp = file.stamp;
     tab.outdated = false;

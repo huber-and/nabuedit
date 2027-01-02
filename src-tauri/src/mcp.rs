@@ -299,7 +299,7 @@ fn describe(request: &OpenRequest) -> String {
 fn name_of(source: &Source) -> String {
     let (kind, context, namespace, name, part) = match source {
         Source::Path(path) => return path.display().to_string(),
-        Source::Text { title, .. } => return format!("\"{title}\""),
+        Source::Text { title, .. } | Source::Stream { title, .. } => return format!("\"{title}\""),
         Source::Kube(source) => match &source.object {
             KubeSource::ConfigMap {
                 context,
@@ -366,25 +366,30 @@ fn compare_request(input: CompareInput, cluster: &Cluster) -> Result<OpenRequest
     })
 }
 
-pub fn log_request(input: LogInput, cluster: &Cluster) -> Result<OpenRequest, String> {
-    let source = match (input.path, input.kube) {
+pub fn log_request(mut input: LogInput, cluster: &Cluster) -> Result<OpenRequest, String> {
+    let source = match (input.path.take(), input.kube.take()) {
         (Some(path), None) => Source::Path(file(&path)?),
         (None, Some(kube)) if !kube.kind.is_object() => Source::Kube(cluster.find(kube)?),
         (None, Some(_)) => return Err("a ConfigMap or Secret has no log".into()),
         _ => return Err("give either path or kube".into()),
     };
+    Ok(shown_log(source, input))
+}
+
+/// Of the input, only how to show the log.
+pub fn shown_log(source: Source, input: LogInput) -> OpenRequest {
     let level = input
         .level
         .map(|level| format!("{level:?}").to_uppercase())
         .unwrap_or_default();
-    Ok(OpenRequest::Log {
+    OpenRequest::Log {
         source,
         at: input.at.unwrap_or_default(),
         from: input.from.unwrap_or_default(),
         to: input.to.unwrap_or_default(),
         level,
         query: input.query.unwrap_or_default(),
-    })
+    }
 }
 
 /// For the terminal. Files open without a request.

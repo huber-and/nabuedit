@@ -100,6 +100,15 @@ nabuedit --log deployment/shop --context test --namespace default --at -15m --le
 
 `pod/…`, `statefulset/…` and `daemonset/…` work as well. A pod with several containers needs `--container`.
 
+With `-` it shows the lines of another program as they come:
+
+```sh
+tail -f app.log | grep --line-buffered shop | nabuedit --log - --title shop --level WARN
+```
+
+The tab is followed at once. Following can be paused without losing lines, and the last 200,000 are kept. The command returns when the
+tab is closed or the input ends, and then the text stays in the tab. The lines are not written to the disk.
+
 Without a context or namespace, the current ones of the kubeconfig in the settings apply. `--kubeconfig` names another file for
 `--open` and `--log`. The tab stays with that file, also when an entry is written or restored from a backup.
 

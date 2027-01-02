@@ -27,6 +27,7 @@ mod recent;
 mod requests;
 mod save;
 mod sort_formats;
+mod stream;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -86,7 +87,10 @@ fn restart(app: AppHandle) {
 }
 
 fn request_open(app: &AppHandle, paths: Vec<PathBuf>) {
-    let requests = paths.into_iter().filter_map(requests::resolve);
+    let requests: Vec<_> = paths.into_iter().filter_map(requests::resolve).collect();
+    for address in requests.iter().filter_map(OpenRequest::stream) {
+        app.state::<stream::Streams>().connect(address.into());
+    }
     app.state::<OpenRequests>()
         .0
         .lock()
@@ -132,10 +136,13 @@ fn main() {
         .manage(OpenRequests::default())
         .manage(recent::RecentFiles::default())
         .manage(kube_logs::Follows::default())
+        .manage(stream::Streams::default())
         .invoke_handler(tauri::generate_handler![
             set_unsaved,
             take_open_requests,
             release_waiters,
+            stream::follow_stream,
+            stream::close_stream,
             font_families,
             restart,
             save::save_file,

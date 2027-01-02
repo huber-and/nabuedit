@@ -157,15 +157,19 @@ export function createLogLens(app: App, view: DocumentView, filterBar: FilterBar
     editor.revealLineInCenter(lineNumber);
   }
 
-  /** Goes to the first entry of the active tab at or after a time, written as in the filter. */
-  async function goToTime(tab: DocumentTab, time: string): Promise<void> {
+  /**
+   * Goes to the first entry of the active tab at or after a time, written as in the filter. Returns false without going
+   * anywhere when there is none and more lines may come.
+   */
+  async function goToTime(tab: DocumentTab, time: string, mayCome = false): Promise<boolean> {
     let isLater: ((line: string) => boolean) | undefined;
     try {
       isLater = timeRange(parseBound(time), undefined);
     } catch (error) {
-      return statusBar.error(errorText(error));
+      statusBar.error(errorText(error));
+      return true;
     }
-    if (!isLater) return;
+    if (!isLater) return true;
     const { model } = tab;
     let first: number | undefined;
     let last: number | undefined;
@@ -177,14 +181,22 @@ export function createLogLens(app: App, view: DocumentView, filterBar: FilterBar
       last = line;
       const later = isLater(text);
       // A log of several days can begin after a time of day and still reach it on the next one.
-      if (later && !wasLater) return goToLine(tab, line);
+      if (later && !wasLater) {
+        await goToLine(tab, line);
+        return true;
+      }
       wasLater = later;
     }
-    if (first === undefined || last === undefined) return statusBar.info(t('In diesem Log stehen keine Zeiten.', 'This log has no times.'));
+    if (mayCome && (first === undefined || !wasLater)) return false;
+    if (first === undefined || last === undefined) {
+      statusBar.info(t('In diesem Log stehen keine Zeiten.', 'This log has no times.'));
+      return true;
+    }
     await goToLine(tab, wasLater ? first : last);
     // The very first entry may have been written at that time.
-    if (wasLater && timeRange(undefined, parseBound(time))!(model.getLineContent(first))) return;
+    if (wasLater && timeRange(undefined, parseBound(time))!(model.getLineContent(first))) return true;
     statusBar.info(wasLater ? t(`Das Log beginnt erst nach ${time}.`, `The log only begins after ${time}.`) : t(`Das Log endet vor ${time}.`, `The log ends before ${time}.`));
+    return true;
   }
 
   /** Returns to the complete text, at the line the cursor was on. */
@@ -226,8 +238,8 @@ export function createLogLens(app: App, view: DocumentView, filterBar: FilterBar
     if (tab.tracesFolded) void foldTraces(true).then(restore);
   }
 
-  /** Adds text at the end. The view only moves when it already showed the end of a log. */
-  function appendLines(tab: DocumentTab, text: string, growing: boolean): void {
+  /** Adds text at the end. The view only moves when it already showed the end of a log. Resolves once that is done. */
+  async function appendLines(tab: DocumentTab, text: string, growing: boolean): Promise<void> {
     if (text === '') return;
     const isActive = tab === tabs.active;
     const atEnd = isActive && isLog(tab) && isAtEnd();
@@ -242,7 +254,9 @@ export function createLogLens(app: App, view: DocumentView, filterBar: FilterBar
     if (!isActive) return;
     if (tab.filter) filterBar.showCount(tab);
     if (atEnd) scrollToEnd();
-    if (tab.tracesFolded) void foldNewTraces(shownBefore).then(() => atEnd && tab === tabs.active && scrollToEnd());
+    if (!tab.tracesFolded) return;
+    await foldNewTraces(shownBefore);
+    if (atEnd && tab === tabs.active) scrollToEnd();
   }
 
   return { applyFilter, buildView, refreshView, toggleFilter, filterAtCursor, showFilter, goToLine, goToTime, closeFilter, replaceContent, appendLines };

@@ -18,14 +18,14 @@
 
 import { errorText, type App } from '../core/app';
 import { t } from '../core/i18n';
-import { hasUnsavedText, type FileTab } from '../core/tabs';
+import { hasUnsavedText, type DocumentTab, type FileTab } from '../core/tabs';
 import type { Compared, Comparing } from '../compare/comparing';
 import { MAX_LOG_LINES } from '../kube/kube';
 import type { KubeTabs } from '../kube/kube-tabs';
 import { describeObject } from '../kube/kube-text';
 import type { Logs } from '../logs/logs';
 import type { FilterInput } from '../logs/log-view';
-import { call, type OpenRequest, type OpenSource } from '../platform/backend';
+import { call, type OpenRequest, type OpenSource, type StreamSource } from '../platform/backend';
 import { confirmSecrets } from '../ui/dialogs';
 import type { Documents } from './documents';
 
@@ -36,7 +36,7 @@ type Request<T extends OpenRequest['type']> = Extract<OpenRequest, { type: T }>;
  * whatever an AI assistant asks for through `nabuedit --mcp`. Nothing goes back to the one who asked.
  */
 export function createOpenRequests(app: App, parts: { documents: Documents; comparing: Comparing; kubeTabs: KubeTabs; logs: Logs }) {
-  const { statusBar } = app;
+  const { statusBar, tabs } = app;
   const { documents, comparing, kubeTabs, logs } = parts;
   let queue: Promise<void> = Promise.resolve();
 
@@ -58,7 +58,9 @@ export function createOpenRequests(app: App, parts: { documents: Documents; comp
     } catch (error) {
       statusBar.error(`${t('Öffnen fehlgeschlagen.', 'Opening failed.')} ${errorText(error)}`);
     }
-    if (!shown && request.type === 'compare' && request.token) void call('release_waiters', { path: request.token });
+    if (shown) return;
+    if (request.type === 'compare' && request.token) void call('release_waiters', { path: request.token });
+    if (request.type === 'log' && 'stream' in request.source) void call('close_stream', { address: request.source.stream.address });
   }
 
   /** The choice of the user is what allows to decode a Secret. Here another program has made it. */
@@ -92,7 +94,7 @@ export function createOpenRequests(app: App, parts: { documents: Documents; comp
 
   async function showLog({ source, at, from, to, level, query }: Request<'log'>): Promise<boolean> {
     // An earlier time is often beyond the lines that are read otherwise.
-    const tab = await open(source, at || from ? MAX_LOG_LINES : undefined);
+    const tab = 'stream' in source ? openStream(source.stream, at) : await open(source, at || from ? MAX_LOG_LINES : undefined);
     if (tab.kind !== 'document') {
       statusBar.error(t(`„${tab.title}“ ist kein Text.`, `“${tab.title}” is not a text.`));
       return false;
@@ -101,8 +103,18 @@ export function createOpenRequests(app: App, parts: { documents: Documents; comp
     if (Object.values(input).some(Boolean)) logs.showFilter(tab, input);
     // It would hide what was asked for.
     else if (tab.filter) logs.closeFilter(tab);
-    if (at) await logs.goToTime(tab, at);
+    if (at && !('stream' in source)) await logs.goToTime(tab, at);
     return true;
+  }
+
+  /** Opens at once, with or without lines. */
+  function openStream({ title, address }: StreamSource['stream'], at: string): DocumentTab {
+    const replaced = tabs.active;
+    const tab = tabs.addSaved('', title.trim() || t('Live-Log', 'Live Log'), 'log');
+    tabs.activate(tab);
+    logs.openStream(tab, address, at);
+    documents.removeBlank(replaced);
+    return tab;
   }
 
   async function open(source: Exclude<OpenSource, { text: unknown }>, lines?: number): Promise<FileTab> {

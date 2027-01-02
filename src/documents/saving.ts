@@ -67,6 +67,7 @@ export function createSaving(app: App, parts: {
   /** Returns false when the user cancelled or writing failed. */
   async function saveTab(tab: FileTab, askForPath: boolean): Promise<boolean> {
     const origin = tab.kind === 'document' ? tab.origin : undefined;
+    const stream = tab.kind === 'document' ? tab.stream : undefined;
     if (origin && !askForPath) {
       statusBar.info(
         tab.kind === 'document' && tab.editing
@@ -76,10 +77,10 @@ export function createSaving(app: App, parts: {
       return false;
     }
     const language = tab.kind === 'document' ? (tab.model.getLanguageId() as LanguageId) : undefined;
-    const path = (!askForPath && tab.path) || (await pickSavePath(origin?.key ?? origin?.name ?? tab.title, language, tab.path ?? tab.suggestedPath));
+    const path = (!askForPath && tab.path) || (await pickSavePath(origin?.key ?? origin?.name ?? (stream ? tab.title.replace(/\s*[\\/:*?"<>|›]+\s*/g, '-') : tab.title), language, tab.path ?? tab.suggestedPath));
     if (!path) return false;
-    // The log of a pod goes on in the cluster. The file gets what there is.
-    if (tab.kind === 'document' && tab.follower && origin) logs.stopFollowing(tab);
+    // The log of a pod goes on in the cluster, and that of another program there. The file gets what there is.
+    if (tab.kind === 'document' && tab.follower && (origin || stream)) logs.stopFollowing(tab);
     if (tab.kind === 'document' && tab.follower) {
       statusBar.info(t('Während des Mitlesens wird nicht gesichert.', 'Saving is off while the file is being followed.'));
       return false;
@@ -103,8 +104,10 @@ export function createSaving(app: App, parts: {
     tab.outdated = false;
     tab.untitledNumber = undefined;
     tab.suggestedPath = undefined;
-    if (tab.kind === 'document' && origin) {
+    if (tab.kind === 'document' && (origin || stream)) {
       // From now on the tab belongs to the file.
+      stream?.close();
+      tab.stream = undefined;
       tab.origin = undefined;
       tab.editing = undefined;
       tab.position = undefined;

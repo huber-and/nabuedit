@@ -44,7 +44,8 @@ export interface KubeLogRequest {
   readonly since: string | null;
 }
 
-export type KubeLogEvent = { readonly text: string } | { readonly end: string | null };
+/** The next lines, or that there are no more, with the problem if there was one. */
+export type LogEvent = { readonly text: string } | { readonly end: string | null };
 
 export interface KubeChange extends KubePlace {
   readonly key: string;
@@ -67,13 +68,18 @@ export type OpenSource<K extends KubeSource = KubeSource> =
   | { readonly text: { readonly title: string; readonly text: string } }
   | { readonly kube: K };
 
+/** Lines that the terminal command reads from its standard input. The address tells it from others. */
+export interface StreamSource {
+  readonly stream: { readonly title: string; readonly address: string };
+}
+
 /** What the app is asked to show from outside, see `src-tauri/src/requests.rs`. */
 export type OpenRequest =
   | { readonly type: 'open'; readonly source: Exclude<OpenSource<KubeRef>, { text: unknown }>; readonly line?: number }
   /** The token is released once the comparison is closed. */
   | { readonly type: 'compare'; readonly left: OpenSource<KubeRef>; readonly right: OpenSource<KubeRef>; readonly token?: string }
   /** The filter and the time as typed. */
-  | ({ readonly type: 'log'; readonly source: Exclude<OpenSource<KubeLogRef>, { text: unknown }>; readonly at: string } & Readonly<FilterInput>);
+  | ({ readonly type: 'log'; readonly source: Exclude<OpenSource<KubeLogRef>, { text: unknown }> | StreamSource; readonly at: string } & Readonly<FilterInput>);
 
 /**
  * The commands of the Rust backend in `src-tauri/src`, with their arguments and result. Only this module calls them,
@@ -85,6 +91,10 @@ export interface Backend {
   take_open_requests: [void, OpenRequest[]];
   /** Of a file, or the token of a comparison. */
   release_waiters: [{ path: string }, void];
+  /** Sends the lines of `nabuedit --log -`. */
+  follow_stream: [{ address: string; channel: Channel<LogEvent> }, void];
+  /** Lets that command return. */
+  close_stream: [{ address: string }, void];
   font_families: [void, string[]];
   restart: [void, void];
   recent_files: [void, string[]];
@@ -103,7 +113,7 @@ export interface Backend {
   kube_pods: [KubeTools & { context: string; namespace: string; selector: string | null }, KubePod[]];
   kube_deployments: [KubeTools & { context: string; namespace: string }, KubeDeployment[]];
   kube_log: [KubeTools & { request: KubeLogRequest }, string];
-  kube_follow: [KubeTools & { request: KubeLogRequest; id: number; channel: Channel<KubeLogEvent> }, void];
+  kube_follow: [KubeTools & { request: KubeLogRequest; id: number; channel: Channel<LogEvent> }, void];
   kube_unfollow: [{ id: number }, void];
   kube_backups: [void, KubeBackup[]];
   kube_backup: [{ id: string }, KubeObject];
@@ -128,7 +138,7 @@ export async function saveBytes(path: string, bytes: Uint8Array): Promise<void> 
 
 /** All command names, checked against `generate_handler!` in `src-tauri/src/main.rs` by a test. */
 export const BACKEND_COMMANDS = Object.keys({
-  set_unsaved: 1, take_open_requests: 1, release_waiters: 1, font_families: 1, restart: 1, recent_files: 1,
+  set_unsaved: 1, take_open_requests: 1, release_waiters: 1, follow_stream: 1, close_stream: 1, font_families: 1, restart: 1, recent_files: 1,
   remember_file: 1, clear_recent: 1, allow_recent: 1, sort_formats: 1, open_sort_formats: 1, kube_contexts: 1,
   kube_namespaces: 1, kube_names: 1, kube_object: 1, kube_write: 1, kube_pods: 1, kube_deployments: 1, kube_log: 1,
   kube_follow: 1, kube_unfollow: 1, kube_backups: 1, kube_backup: 1, delete_kube_backups: 1,

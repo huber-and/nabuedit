@@ -19,6 +19,7 @@
 import type { DocumentTab } from '../core/tabs';
 import { isLogRef } from '../kube/kube-text';
 import type { FilteredView, FilterInput } from './log-view';
+import type { LogStream } from './log-stream';
 import type { LogPosition } from './pod-log';
 
 /** What the logs keep in a text tab. */
@@ -28,7 +29,9 @@ declare module '../core/tabs' {
     position?: LogPosition;
     /** Old lines of a long log were dropped. */
     trimmed?: boolean;
-    /** Runs only while the tab is active. */
+    /** Lines from another program. They come as long as the tab is open. */
+    stream?: LogStream;
+    /** Runs only while the tab is active, except for a stream. */
     follower?: { stop(): void };
     /** Switched on for a file that is not a log. For logs the setting decides. */
     followed?: boolean;
@@ -50,8 +53,9 @@ declare module '../core/tabs' {
   }
 }
 
-/** A file, the running container of a pod, or a workload with several pods. */
+/** A file, the running container of a pod, a workload with several pods, or lines from another program. */
 export function canFollow(tab: DocumentTab): boolean {
+  if (tab.stream) return tab.stream.open;
   if (isLogRef(tab.origin)) return tab.origin.kind !== 'Pod' || !tab.origin.previous;
   return tab.path !== undefined && tab.stamp !== undefined;
 }

@@ -27,7 +27,7 @@ import { findSortOrder, type SortOrder } from '../sort/sort-orders';
 import { pickSortOrder } from '../sort/sort-picker';
 import { canSort, describeOrders, sortText } from '../sort/sorting';
 import { currentVersion, type DocumentTab } from '../core/tabs';
-import { fileNameOf, isLocked } from '../kube/kube-state';
+import { fileNameOf, isLocked, lockReason } from '../kube/kube-state';
 import { decodeText } from '../documents/text-codec';
 import { decodeJwt, jsonToYaml, yamlToJson } from './transform';
 import { toggleColumns } from './columns';
@@ -39,7 +39,7 @@ export function createTextActions(app: App, formatOptions: () => FormatOptions, 
   /** The tab whose whole text a command may change, or a hint why not. */
   function editableDocument(): DocumentTab | undefined {
     const tab = tabs.active;
-    if (tab.kind === 'document' && isLocked(tab)) statusBar.info(t('Das Objekt aus dem Cluster ist schreibgeschützt.', 'The object from the cluster is read-only.'));
+    if (tab.kind === 'document' && isLocked(tab)) statusBar.info(lockReason(tab));
     else return wholeDocument();
     return undefined;
   }

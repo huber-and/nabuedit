@@ -14,3 +14,4 @@
 ** xref:013_sort_formats.adoc[ADR-NABUEDIT-013]
 ** xref:014_modules_by_area.adoc[ADR-NABUEDIT-014]
 ** xref:015_assistants.adoc[ADR-NABUEDIT-015]
+** xref:016_log_from_another_program.adoc[ADR-NABUEDIT-016]

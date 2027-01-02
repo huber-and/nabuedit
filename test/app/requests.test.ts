@@ -18,7 +18,7 @@
 
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, test, vi } from 'vitest';
-import { editor, message, mock, open, request, reset, run, settle, shown, tab, titles, type, write } from './start';
+import { editor, message, mock, open, read, request, reset, run, select, settle, shown, tab, titles, type, write } from './start';
 import { monaco } from '../../src/core/monaco-setup';
 import type { FilterInput } from '../../src/logs/log-view';
 import type { OpenRequest } from '../../src/platform/backend';
@@ -216,5 +216,137 @@ describe('a log', () => {
     expect(shown()).toContain('shop.App new');
     expect(cursorLine()).toContain('shop.Order slow');
     await run('follow');
+  });
+});
+
+describe('a log from another program', () => {
+  const ADDRESS = '/x/1.socket';
+  const TITLE = 'Test › shop';
+  const stream = (title = TITLE, address = ADDRESS) => ({ stream: { title, address } });
+  const entry = (second: number, level: string, text: string) => `2027-01-02T15:04:${String(second).padStart(2, '0')}.123+01:00 ${level} [shop] ${text}\n`;
+  const TRACE = 'java.lang.IllegalStateException: x\n    at shop.A.a(A.java:1)\n    at shop.A.b(A.java:2)\n';
+  const send = async (event: unknown, address = ADDRESS) => {
+    mock.streams.get(address)!(event);
+    await settle(250);
+  };
+  const live = () => tab(TITLE).classList.contains('live');
+  beforeEach(() => mock.streams.clear());
+
+  test('opens empty, is followed at once and leaves the setting alone', async () => {
+    write('/config/settings.json', '{}');
+    await request(log(stream()));
+    expect([titles(), shown(), live()]).toEqual([[`*${TITLE}`], '', true]);
+    expect(editor.getModel()!.getLanguageId()).toBe('log');
+    expect(editor.getRawOptions().readOnly).toBe(true);
+    await send({ text: entry(5, 'INFO', '\x1b[32mstarted\x1b[0m') });
+    expect(shown()).toBe(entry(5, 'INFO', 'started'));
+    expect(tab(TITLE).classList.contains('dirty')).toBe(false);
+    // Halted by hand, nothing is lost.
+    await run('follow');
+    expect(live()).toBe(false);
+    await send({ text: entry(6, 'INFO', 'second') });
+    expect(shown()).not.toContain('second');
+    expect(editor.getRawOptions().readOnly).toBe(true);
+    await run('follow');
+    expect(live()).toBe(true);
+    expect(shown()).toBe(entry(5, 'INFO', 'started') + entry(6, 'INFO', 'second'));
+    expect(read('/config/settings.json')).not.toContain('"followLogs":true');
+    await run('close');
+    expect(mock.streams.has(ADDRESS)).toBe(false);
+  });
+
+  test('goes on in the background and stays while it is empty', async () => {
+    await request(log(stream('')), log(stream(TITLE, '/x/2.socket')));
+    expect(titles()).toEqual(['Live Log', `*${TITLE}`]);
+    write('/d/a.txt', 'a\n');
+    await open('/d/a.txt');
+    expect(titles()).toEqual(['Live Log', TITLE, '*a.txt']);
+    await run('save');
+    const before = message();
+    await send({ text: entry(5, 'INFO', 'unseen') }, '/x/2.socket');
+    expect([shown(), message()]).toEqual(['a\n', before]);
+    await select(TITLE);
+    expect(shown()).toBe(entry(5, 'INFO', 'unseen'));
+    expect(live()).toBe(true);
+    await select('a.txt');
+    await send({ end: null }, '/x/2.socket');
+    expect(live()).toBe(false);
+    expect(message()).toContain(`“${TITLE}” has ended`);
+    expect([...mock.streams.keys()]).toEqual([ADDRESS]);
+  });
+
+  test('keeps its text when the input ends, also what was held back', async () => {
+    await request(log(stream()));
+    await run('follow');
+    await send({ text: entry(5, 'INFO', 'last') });
+    await send({ end: null });
+    expect(shown()).toBe(entry(5, 'INFO', 'last'));
+    expect(mock.streams.size).toBe(0);
+    await run('follow');
+    expect([live(), message()]).toEqual([false, 'The log has ended, so there will be no new lines.']);
+  });
+
+  test('is filtered by level with its stack traces, and folded', async () => {
+    await request(log(stream(), '', { level: 'WARN' }));
+    await run('foldTraces');
+    await send({ text: entry(5, 'INFO', 'a') + entry(6, 'ERROR', 'b') + TRACE });
+    await send({ text: entry(7, 'DEBUG', 'c') + entry(8, 'WARN', 'd') });
+    expect(shown()).toContain(entry(6, 'ERROR', 'b') + TRACE + entry(8, 'WARN', 'd').trimEnd());
+    expect(shown()).not.toMatch(/INFO|DEBUG/);
+    await run('foldTraces');
+  });
+
+  test('goes to a time that comes later', async () => {
+    await request(log(stream(), '15:04:07'));
+    expect(message()).toBe('');
+    await send({ text: entry(5, 'INFO', 'a') });
+    await send({ text: entry(6, 'INFO', 'b') + entry(8, 'INFO', 'c') + entry(9, 'INFO', 'd') });
+    expect(cursorLine()).toContain('] c');
+    await send({ text: entry(10, 'INFO', 'e') });
+    expect(cursorLine()).toContain('] c');
+    await request(log(stream(TITLE, '/x/2.socket'), 'noon'));
+    expect(message()).toContain('"noon" is not a time');
+    await request(log(stream(TITLE, '/x/3.socket'), '16:00'));
+    await send({ text: entry(5, 'INFO', 'a') }, '/x/3.socket');
+    await vi.waitFor(() => expect(message()).toBe('The log ends before 16:00.'), 4000);
+  });
+
+  test('becomes a file with Save As, and the program can stop', async () => {
+    await request(log(stream()));
+    await send({ text: entry(5, 'INFO', 'a') });
+    mock.answers.push('/d/shop.log');
+    await run('saveAs');
+    expect(mock.log.some((line) => line.includes('"defaultPath":"Test-shop.log"'))).toBe(true);
+    expect(read('/d/shop.log')).toBe(entry(5, 'INFO', 'a'));
+    expect(titles()).toEqual(['*shop.log']);
+    expect(mock.streams.size).toBe(0);
+  });
+
+  test('is given up when it cannot be shown', async () => {
+    write('/d/a.txt', 'a\n');
+    await open('/d/a.txt');
+    mock.clipboard = 'x\n';
+    await run('compareClipboard');
+    const sides = monaco.editor.getDiffEditors()[0]!.getModel()!;
+    for (const model of [sides.original, sides.modified]) if (model.getValue() === 'x\n') model.applyEdits([{ range: new monaco.Range(1, 1, 1, 1), text: 'own' }]);
+    mock.answers.push('Cancel');
+    mock.log.length = 0;
+    await request(log(stream()));
+    expect(comparing()).toBe(true);
+    expect(titles()).toEqual(['*a.txt']);
+    expect(mock.log).toContain('close_stream');
+  });
+
+  test('keeps the last lines, also of those held back', async () => {
+    await request(log(stream()));
+    const many = (from: number) => Array.from({ length: 150_000 }, (_, index) => `line ${from + index}\n`).join('');
+    await send({ text: many(0) });
+    await run('follow');
+    await send({ text: many(150_000) });
+    await send({ text: many(300_000) });
+    await run('follow');
+    await settle(500);
+    expect(editor.getModel()!.getLineCount()).toBe(200_000);
+    expect(shown().endsWith('line 449999\n')).toBe(true);
   });
 });

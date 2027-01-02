@@ -20,13 +20,13 @@ tauri-plugin-dialog = "2.9.0"
 tauri-plugin-fs = "2.8.0"
 tauri-plugin-updater = "2.14.1"
 tauri-plugin-window-state = "2.5.1"
-tokio = { version = "1.54.2", features = ["rt", "time"] }
+tokio = { version = "1.54.2", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 tauri-plugin-single-instance = "2.5.5"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.101.0", features = ["Win32_Storage_FileSystem", "Win32_Security"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_Security"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.5"
