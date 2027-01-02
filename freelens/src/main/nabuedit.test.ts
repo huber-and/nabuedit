@@ -34,7 +34,11 @@ test('finds NabuEdit where it was installed', () => {
   const own = '/Users/me/Applications/NabuEdit.app/Contents/MacOS/nabuedit';
   expect(findNabuEdit('darwin', { HOME: '/Users/me' }, () => true)).toBe('/Applications/NabuEdit.app/Contents/MacOS/nabuedit');
   expect(findNabuEdit('darwin', { HOME: '/Users/me' }, (path) => path === own)).toBe(own);
-  expect(findNabuEdit('win32', { LOCALAPPDATA: 'C:\\Local' }, () => true)).toBe('C:\\Local\\NabuEdit\\nabuedit.exe');
+  const windows = { LOCALAPPDATA: 'C:\\Local', ProgramFiles: 'C:\\Program Files' };
+  const fromMsi = 'C:\\Program Files\\NabuEdit\\nabuedit.exe';
+  expect(findNabuEdit('win32', windows, () => true)).toBe('C:\\Local\\NabuEdit\\nabuedit.exe');
+  expect(findNabuEdit('win32', windows, (path) => path === fromMsi)).toBe(fromMsi);
+  expect(findNabuEdit('win32', {}, () => true)).toBeUndefined();
   expect(findNabuEdit('darwin', {}, () => false)).toBeUndefined();
   expect(findNabuEdit('linux', {}, () => true)).toBeUndefined();
 });
