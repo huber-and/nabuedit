@@ -1,0 +1,65 @@
+[[adr-nabuedit-016]]
+= ADR-NABUEDIT-016: Lines of Another Program Come through a Private Connection
+
+* *Status:* ✅ Accepted
+* *Date:* 2027-01-02
+* *Context:* NuskuWatch reads log lines from Loki and wants to show them live, like the log of a pod.
+
+== Context and Problem Statement
+
+Another program has log lines that NabuEdit cannot fetch itself, for example because they need a token. A growing file would do,
+but then the lines lie on the disk, and the user has to switch on following.
+
+== Decision
+
+`nabuedit --log -` reads lines from its standard input and shows them in a tab as they come. The command *waits at an address*, a
+socket in the private exchange folder or a *named pipe* on Windows, and the request file carries this address to the app. The app
+connects, and from then on the lines go through memory only.
+
+The app connects as soon as it has the request, even if the page still has to ask the user something. So the command knows
+that it was heard, and an older app that does not know this request is noticed.
+
+Such lines come only once. So this log is read *also in the background*, unlike other logs (xref:007_logs.adoc[ADR-NABUEDIT-007]),
+and the setting for following does not apply to it. While the user pauses it, the lines wait in memory. The limit of 200,000 lines is
+the same as for pods.
+
+The connection is also the sign of life in both directions: the command returns when the tab or the app is closed, and the
+tab stays with its text when the input ends.
+
+== Justification
+
+The program only has to start a command and write to it, which every language can do. Nothing has to be cleaned up after a crash
+except for an empty socket, and that happens at the next start of the app.
+
+== Alternatives
+
+[cols="1,2,2"]
+|===
+| Alternative | For it | Against it
+
+| *A growing file*
+| Worked already
+| Lines on the disk, nobody knows when to stop, and following has to be switched on
+
+| *A local port*
+| The same code on all systems
+| Other users of the computer can reach it, so it needs a secret. NabuEdit opens no ports
+
+| *NabuEdit asks Loki itself*
+| No second program
+| Needs addresses and tokens of its own
+|===
+
+== Consequences
+
+=== Positive
+
+* Any program can show a live log
+* No text on the disk, no port
+
+=== Negative / Risks
+
+* Two kinds of connection, one for macOS and one for Windows
+* A long log in the background costs memory and a little time
+* On Windows other users could open the pipe for reading. The command sends nothing before the app has written to it, which only
+the same user may

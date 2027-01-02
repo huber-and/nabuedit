@@ -36,7 +36,7 @@ export interface LogReader {
 const TIME = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(Z|[+-]\d\d:\d\d) ?/;
 /** Colours and other orders to a terminal. */
 // eslint-disable-next-line no-control-regex
-const ESCAPES = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
+export const ESCAPES = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
 
 /**
  * Takes the times from the lines that kubectl puts them in front of. They tell where to go on after a pause: the

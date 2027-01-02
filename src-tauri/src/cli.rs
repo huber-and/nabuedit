@@ -29,18 +29,22 @@ use std::time::{Duration, Instant};
 
 use crate::mcp::{self, Cluster, Kind, KubeInput, LogInput};
 use crate::requests::{self, OpenRequest, Source};
+use crate::stream;
 
 const USAGE: &str = "Usage: nabuedit [--wait] [file ...]
        nabuedit [--wait] --diff left right
        nabuedit --open target [--key name] [cluster]
        nabuedit --log target [--at time] [--level level] [--container name] [cluster]
+       nabuedit --log - [--title title] [--at time] [--level level]
 cluster: [--kubeconfig file] [--context name] [--namespace name]
 
   -d, --diff   compare two files
   -w, --wait   return only after the files or the comparison are closed in NabuEdit
   -o, --open   open secret/name or configmap/name of a cluster
       --key    only one entry of it, such as application.yaml
-  -l, --log    show a log: a file, or pod/name, deployment/name, statefulset/name or daemonset/name of a cluster
+  -l, --log    show a log: a file, or pod/name, deployment/name, statefulset/name or daemonset/name of a cluster,
+               or - for lines from the standard input, as they come. Returns once the tab is closed or the input ends
+      --title  name of the tab for lines from the standard input
       --at     go to a time, such as 10:15, \"2026-12-17 10:15\" or -15m
       --level  hide entries below DEBUG, INFO, WARN or ERROR";
 pub const START_TIMEOUT: Duration = Duration::from_secs(20);
@@ -110,10 +114,18 @@ pub fn release_waiters(path: &Path) {
 #[derive(Debug)]
 enum Task {
     Help,
-    Open { files: Vec<PathBuf>, wait: bool },
-    Compare { files: [PathBuf; 2], wait: bool },
+    Open {
+        files: Vec<PathBuf>,
+        wait: bool,
+    },
+    Compare {
+        files: [PathBuf; 2],
+        wait: bool,
+    },
     Object(Box<KubeInput>, Option<String>),
     Log(Box<LogInput>, Option<String>),
+    /// The title and how to show it.
+    Stream(String, Box<LogInput>),
 }
 
 /// The task, or the exit code with what went wrong.
@@ -162,6 +174,8 @@ fn parse_target(args: Vec<String>, is_log: bool) -> Result<Task, (i32, String)> 
     let mut log = LogInput::default();
     let mut place = KubeInput::default();
     let mut kubeconfig = None;
+    let mut title = None;
+    let mut is_stream = false;
     let mut only_target = false;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
@@ -169,7 +183,8 @@ fn parse_target(args: Vec<String>, is_log: bool) -> Result<Task, (i32, String)> 
             Some((option, value)) if option.starts_with("--") => (option, Some(value.to_string())),
             _ => (arg.as_str(), None),
         };
-        if only_target || !arg.starts_with('-') {
+        if only_target || !arg.starts_with('-') || (is_log && arg == "-") {
+            is_stream |= !only_target && arg == "-";
             if target.replace(arg).is_some() {
                 return Err(usage(format!("{command} takes one target")));
             }
@@ -184,6 +199,7 @@ fn parse_target(args: Vec<String>, is_log: bool) -> Result<Task, (i32, String)> 
             "-l" | "--log" if is_log && attached.is_none() => continue,
             "-o" | "--open" if !is_log && attached.is_none() => continue,
             "--at" if is_log => &mut log.at,
+            "--title" if is_log => &mut title,
             "--key" if !is_log => &mut place.key,
             "--kubeconfig" => &mut kubeconfig,
             "--context" => &mut place.context,
@@ -218,6 +234,9 @@ fn parse_target(args: Vec<String>, is_log: bool) -> Result<Task, (i32, String)> 
         place.name = name;
         return Ok(Task::Object(Box::new(place), kubeconfig));
     }
+    if title.is_some() && !is_stream {
+        return Err(usage("--title only goes with --log -".into()));
+    }
     if let Some((kind, name)) = object(&target).filter(|(kind, _)| !kind.is_object()) {
         place.kind = kind;
         place.name = name;
@@ -232,6 +251,8 @@ fn parse_target(args: Vec<String>, is_log: bool) -> Result<Task, (i32, String)> 
     .any(|option| option.is_some())
     {
         return Err(usage(format!("{target} is not an object of a cluster")));
+    } else if is_stream {
+        return Ok(Task::Stream(title.unwrap_or_default(), Box::new(log)));
     } else {
         // `log_request` checks that it exists.
         let path = std::path::absolute(&target).map_err(|error| (1, error.to_string()))?;
@@ -281,6 +302,9 @@ pub fn run(args: impl Iterator<Item = String>) -> i32 {
         Ok(Task::Log(input, kubeconfig)) => {
             show(kubeconfig, |cluster| mcp::log_request(*input, cluster))
         }
+        Ok(Task::Stream(title, input)) => stream::serve(std::io::stdin(), |address| {
+            requests::deliver(&mcp::shown_log(Source::Stream { title, address }, *input))
+        }),
         Err((code, problem)) => {
             eprintln!("nabuedit: {problem}");
             return code;
@@ -364,6 +388,8 @@ pub fn launch(files: &[PathBuf]) -> std::io::Result<()> {
 
 #[cfg(not(target_os = "macos"))]
 pub fn launch(files: &[PathBuf]) -> std::io::Result<()> {
+    #[cfg(windows)]
+    keep_pipes();
     // A running instance takes over the files, see the single-instance plugin in main.rs.
     Command::new(std::env::current_exe()?)
         .args(files)
@@ -373,6 +399,22 @@ pub fn launch(files: &[PathBuf]) -> std::io::Result<()> {
         .stderr(Stdio::null())
         .spawn()
         .map(|_| ())
+}
+
+/// The app would otherwise inherit the pipes this command was started with, and whoever reads or writes them would wait
+/// for the app.
+#[cfg(windows)]
+fn keep_pipes() {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{SetHandleInformation, HANDLE_FLAG_INHERIT};
+    for handle in [
+        std::io::stdin().as_raw_handle(),
+        std::io::stdout().as_raw_handle(),
+        std::io::stderr().as_raw_handle(),
+    ] {
+        // SAFETY: only changes a flag. A handle that does not exist makes the call fail, which does no harm.
+        unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
+    }
 }
 
 fn wait_for(markers: &[PathBuf]) -> std::io::Result<()> {
@@ -505,6 +547,26 @@ mod tests {
             assert_eq!(log(&["-l", target]).kube.unwrap().kind, kind);
         }
 
+        let Ok(Task::Stream(title, input)) = parsed(&[
+            "--log",
+            "-",
+            "--title",
+            "Test › shop",
+            "--at",
+            "-15m",
+            "--level",
+            "WARN",
+        ]) else {
+            panic!("no stream");
+        };
+        assert_eq!(
+            (title.as_str(), input.at.as_deref()),
+            ("Test › shop", Some("-15m"))
+        );
+        assert!(matches!(parsed(&["-l", "-"]), Ok(Task::Stream(title, _)) if title.is_empty()));
+        // A file with this name.
+        assert!(log(&["--log", "--", "-"]).path.unwrap().ends_with("-"));
+
         for file in ["./pod/a", "logs/app.log", "a.log"] {
             let input = log(&["--log", file]);
             assert!(input.kube.is_none());
@@ -521,6 +583,11 @@ mod tests {
             &["--log", "a", "--wait"],
             &["--log", "--diff", "a", "b"],
             &["--at", "10:15", "a"],
+            &["--log", "a", "--title", "t"],
+            &["--log", "--", "-", "--title", "t"],
+            &["--log", "-", "a"],
+            &["--log", "-", "--context", "c"],
+            &["--open", "-"],
         ] {
             assert_eq!(parsed(wrong).unwrap_err().0, 2, "{wrong:?}");
         }

@@ -33,7 +33,7 @@ export function createLogs(app: App, view: DocumentView, filterBar: FilterBar, k
   const { showDocument, scrollToEnd, foldTraces } = view;
   const lens = createLogLens(app, view, filterBar);
   const { refreshView } = lens;
-  const { startFollowing, stopFollowing } = createLogFollowing(app, view, lens, kube, reload);
+  const { startFollowing, stopFollowing, openStream } = createLogFollowing(app, view, lens, kube, reload);
 
   function toggleReadable(): void {
     const tab = tabs.active;
@@ -64,13 +64,16 @@ export function createLogs(app: App, view: DocumentView, filterBar: FilterBar, k
     const follow = tab.follower === undefined;
     if (follow && !canFollow(tab)) {
       return statusBar.info(
-        isLogRef(tab.origin)
+        tab.stream ? t('Das Log ist zu Ende, es kommen keine neuen Zeilen.', 'The log has ended, so there will be no new lines.')
+        : isLogRef(tab.origin)
           ? t('Der vorherige Lauf ist beendet, es kommen keine neuen Zeilen.', 'The previous run has ended, so there will be no new lines.')
           : t('Mitlesen geht nur bei Dateien und Logs von Pods.', 'Only files and logs of pods can be followed.'),
       );
     }
     if (follow && hasUnsavedText(tab)) return statusBar.info(t('Bitte zuerst sichern oder neu laden.', 'Please save or reload first.'));
-    if (isLog(tab)) remember({ followLogs: follow });
+    // The setting is for logs that can be read again.
+    if (tab.stream) tab.stream.paused = !follow;
+    else if (isLog(tab)) remember({ followLogs: follow });
     else tab.followed = follow;
     applyLogSwitches(tab);
     if (!follow) return;
@@ -81,6 +84,7 @@ export function createLogs(app: App, view: DocumentView, filterBar: FilterBar, k
   /** Text with unsaved changes is left alone. */
   function shouldFollow(tab: DocumentTab): boolean {
     if (!canFollow(tab) || hasUnsavedText(tab)) return false;
+    if (tab.stream) return !tab.stream.paused;
     return isLog(tab) ? app.settings.followLogs : tab.followed === true;
   }
 
@@ -104,7 +108,7 @@ export function createLogs(app: App, view: DocumentView, filterBar: FilterBar, k
 
   const { applyFilter, toggleFilter, filterAtCursor, showFilter, goToLine, goToTime, closeFilter, replaceContent, appendLines } = lens;
   return {
-    applyFilter, toggleFilter, filterAtCursor, showFilter, goToLine, goToTime, closeFilter, refreshView, toggleReadable, toggleTraces, toggleFollow, shouldFollow, applyLogSwitches, startFollowing, stopFollowing, replaceContent, appendLines,
+    applyFilter, toggleFilter, filterAtCursor, showFilter, goToLine, goToTime, closeFilter, refreshView, toggleReadable, toggleTraces, toggleFollow, shouldFollow, applyLogSwitches, startFollowing, stopFollowing, openStream, replaceContent, appendLines,
   };
 }
 

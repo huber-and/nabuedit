@@ -21,7 +21,7 @@
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import type { KubePod, KubeRef } from '../src/kube/kube';
 import type { KubeObject } from '../src/kube/kube-text';
-import type { BackendArgs, BackendCommand, BackendResult, KubeLogEvent, OpenRequest } from '../src/platform/backend';
+import type { BackendArgs, BackendCommand, BackendResult, LogEvent, OpenRequest } from '../src/platform/backend';
 
 /** The ids of the menu entries by their resource number. */
 const menuIds: string[] = [];
@@ -88,6 +88,8 @@ const mock = {
   tails: [] as number[],
   /** The kubeconfig of each call that reached a cluster. */
   kubeconfigs: [] as string[],
+  /** The connections of `nabuedit --log -` by their address. */
+  streams: new Map<string, (event: unknown) => void>(),
   follows: new Map<number, { send: (event: unknown) => void; request: Record<string, unknown> }>(),
   backups: [] as Array<{ id: string; time: number; place: Record<string, string>; object: unknown }>,
   /** Version the update check finds. */
@@ -112,6 +114,8 @@ const backend: Stub = {
   set_unsaved: () => undefined,
   take_open_requests: () => mock.openRequests.splice(0),
   release_waiters: ({ path }) => void mock.released.push(path),
+  follow_stream: ({ address, channel }) => void mock.streams.set(address, (event) => channel.onmessage(event as LogEvent)),
+  close_stream: ({ address }) => void mock.streams.delete(address),
   font_families: () => ['Arial', 'Courier New', 'Menlo', 'Monaco', 'No Such Font', 'Zapfino'],
   restart: () => undefined,
   recent_files: () => [...mock.recent],
@@ -163,7 +167,7 @@ const backend: Stub = {
     return mock.podLogs['selector' in target ? target.selector : target.pod.container + (target.pod.previous ? '-previous' : '')] ?? '';
   },
   kube_follow: ({ id, channel, request }) => {
-    mock.follows.set(id, { send: (event) => channel.onmessage(event as KubeLogEvent), request: request as unknown as Record<string, unknown> });
+    mock.follows.set(id, { send: (event) => channel.onmessage(event as LogEvent), request: request as unknown as Record<string, unknown> });
   },
   kube_unfollow: ({ id }) => {
     mock.follows.delete(id);

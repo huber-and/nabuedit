@@ -24,7 +24,8 @@ Please do not disclose the issue before a fixed version is released, or before w
 
 ## Threat Model
 
-NabuEdit is a local app. It opens no port and has no server. What needs protection are the user's files, the text in the
+NabuEdit is a local app. It opens no port and has no server. `nabuedit --log -` passes its lines to the app through
+a connection that only the same user can use: a socket in a private folder, on Windows a named pipe. What needs protection are the user's files, the text in the
 editor, which is often a secret, and the clusters the user can reach. The
 [architecture decisions](https://huber-and.github.io/nabuedit/) give the reasons for what follows.
 

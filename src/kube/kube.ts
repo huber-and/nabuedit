@@ -16,7 +16,7 @@
  * @author Andreas Huber
  */
 
-import { call, Channel, type Backend, type BackendArgs, type BackendResult, type KubeLogEvent, type KubeLogRequest, type KubeTools } from '../platform/backend';
+import { call, Channel, type Backend, type BackendArgs, type BackendResult, type LogEvent, type KubeLogRequest, type KubeTools } from '../platform/backend';
 import { t } from '../core/i18n';
 import { entryText, entries, isBinary, objectText, type KubeObject, type WorkloadLogRef, type KubeLogRef, type KubeRef, type KubeSource, type PodLogRef, isLogRef } from './kube-text';
 import { GroupLogReader, PodLogReader, sinceOf, type LogPosition, type LogReader } from '../logs/pod-log';
@@ -118,7 +118,7 @@ export class Kube {
     onFailed: (error: unknown) => void;
   }): () => void {
     const id = nextFollow++;
-    const channel = new Channel<KubeLogEvent>((event) => {
+    const channel = new Channel<LogEvent>((event) => {
       if ('text' in event) handlers.onText(event.text);
       else handlers.onEnd(event.end);
     });

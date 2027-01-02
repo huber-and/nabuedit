@@ -152,7 +152,9 @@ const tabs = new Tabs(byId('tabbar'), byId('tablist') as HTMLSelectElement, {
       { id: 'closeAll', action: () => void documents.closeTabs([...tabs.all]) },
     ]).catch((error: unknown) => statusBar.error(errorText(error)));
   },
-  onContentChange: () => {
+  onContentChange: (tab) => {
+    // A log can also grow in the background.
+    if (tab !== tabs.active) return;
     statusBar.clear();
     updateStatus();
   },
@@ -167,6 +169,7 @@ const tabs = new Tabs(byId('tabbar'), byId('tablist') as HTMLSelectElement, {
   onUnsavedChange: (unsaved) => void call('set_unsaved', { unsaved }),
   onDispose: (tab) => {
     tab.follower?.stop();
+    tab.stream?.close();
     tab.lens?.view.model.dispose();
     tab.columns?.dispose();
   },
@@ -206,7 +209,7 @@ function activateTab(tab: FileTab, previous: FileTab | undefined): void {
   if (previous?.kind === 'document') {
     previous.viewState = editor.saveViewState();
     previous.leftAtEnd = isLog(previous) && view.isAtEnd();
-    logs.stopFollowing(previous);
+    if (!previous.stream) logs.stopFollowing(previous);
   }
   statusBar.clear();
 
@@ -231,7 +234,7 @@ function activateTab(tab: FileTab, previous: FileTab | undefined): void {
       atEnd = tab.leftAtEnd;
       if (atEnd) view.scrollToEnd();
     } else {
-      atEnd = isLog(tab) && (tab.path !== undefined || tab.origin !== undefined);
+      atEnd = isLog(tab) && (tab.path !== undefined || tab.origin !== undefined || tab.stream !== undefined);
       if (atEnd) view.goToEnd();
     }
     // At the end, traces that came in meanwhile may still be open. Elsewhere the ones opened by hand stay open.
@@ -386,5 +389,5 @@ if (app.settings.updateCheck === 'on') void updates.offerAtStart(nothingOpen).ca
 
 /** Nothing but an empty tab, so an update may ask right away. */
 function nothingOpen(): boolean {
-  return !comparing.current && tabs.all.every((tab) => tab.kind === 'document' && !tab.path && !tab.origin && tab.model.getValueLength() === 0);
+  return !comparing.current && tabs.all.every((tab) => tab.kind === 'document' && !tab.path && !tab.origin && !tab.stream && tab.model.getValueLength() === 0);
 }

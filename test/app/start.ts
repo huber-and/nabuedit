@@ -75,6 +75,7 @@ interface Mock {
   answers: unknown[];
   log: string[];
   podLogs: Record<string, string>;
+  streams: Map<string, (event: unknown) => void>;
   follows: Map<number, { send: (event: unknown) => void; request: Record<string, unknown> }>;
   backups: unknown[];
   disabledInMenu: Set<string>;

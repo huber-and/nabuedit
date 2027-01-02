@@ -28,21 +28,29 @@ import { MAX_LOG_LINES, type Kube } from '../kube/kube';
 import { isLogRef, type KubeLogRef } from '../kube/kube-text';
 import { LogFollower } from './log-follower';
 import type { LogLens } from './log-lens';
+import { LogStream } from './log-stream';
 
-/** Following a growing file or the log of a pod. */
+/** How long a time is looked for in lines that are still on their way. */
+const ARRIVING_MS = 3000;
+
+/** Following a growing file, the log of a pod or the lines of another program. */
 export function createLogFollowing(app: App, view: DocumentView, lens: LogLens, kube: Kube, reload: (tab: DocumentTab) => Promise<void>) {
   const { editor, statusBar, tabs, updateStatus } = app;
   const { showDocument, isAtEnd, scrollToEnd } = view;
-  const { appendLines, buildView, refreshView } = lens;
+  const { appendLines, buildView, goToTime, refreshView } = lens;
 
   function startFollowing(tab: DocumentTab, checkHead = true): void {
+    if (tab.stream) {
+      tab.follower ??= { stop: () => undefined };
+      return tab.stream.flush();
+    }
     if (isLogRef(tab.origin)) return startFollowingPod(tab, tab.origin);
     tab.outdated = false;
     const start = tab.model.getLineContent(1).slice(0, 200).replace(/[\uD800-\uDBFF]$/, '');
     const head = checkHead ? encodeText([start], tab.encoding) : undefined;
     tab.follower = new Follower(tab.path!, tab.stamp!.size, tab.encoding, head, {
       onText: (text, size) => {
-        appendLines(tab, text, true);
+        void appendLines(tab, text, true);
         tab.stamp = { size, modified: tab.stamp!.modified };
         tabs.markSaved(tab, currentVersion(tab));
       },
@@ -66,7 +74,7 @@ export function createLogFollowing(app: App, view: DocumentView, lens: LogLens, 
     tab.follower = new LogFollower(kube, ref, tab.position, {
       onText: (text, position) => {
         tab.position = position;
-        appendLines(tab, text, true);
+        void appendLines(tab, text, true);
         dropOldLines(tab);
         tabs.markSaved(tab, currentVersion(tab));
       },
@@ -75,6 +83,43 @@ export function createLogFollowing(app: App, view: DocumentView, lens: LogLens, 
       },
       onError: (error) => followingFailed(tab, error),
     });
+  }
+
+  /** Lets a new tab, which is the active one, show what another program sends. If a time is given, it goes there as soon as that has come. */
+  function openStream(tab: DocumentTab, address: string, time: string): void {
+    let awaited = time;
+    let timer = 0;
+    const goThere = async (mayCome: boolean) => {
+      if (!awaited) return;
+      if (tab === tabs.active && !(await goToTime(tab, awaited, mayCome))) return;
+      awaited = '';
+      window.clearTimeout(timer);
+    };
+    tab.stream = new LogStream(address, {
+      onText: (text) => {
+        const added = appendLines(tab, text, tab.follower !== undefined);
+        dropOldLines(tab);
+        tabs.markSaved(tab, currentVersion(tab));
+        if (!awaited) return;
+        timer ||= window.setTimeout(() => void goThere(false), ARRIVING_MS);
+        void added.then(() => goThere(true));
+      },
+      onEnd: (problem) => {
+        tab.follower = undefined;
+        refreshView(tab);
+        if (tab === tabs.active) showDocument(tab);
+        tabs.render();
+        updateStatus();
+        if (problem) statusBar.error(t(`Mitlesen von „${tab.title}“ beendet: ${problem}`, `Following “${tab.title}” ended: ${problem}`));
+        else statusBar.info(t(`„${tab.title}“ ist zu Ende, es kommen keine neuen Zeilen.`, `“${tab.title}” has ended, so there will be no new lines.`));
+      },
+    });
+    startFollowing(tab);
+    showDocument(tab);
+    tabs.render();
+    updateStatus();
+    // Tells at once when it is not a time.
+    void goThere(true);
   }
 
   function followingFailed(tab: DocumentTab, error: unknown): void {
@@ -87,7 +132,7 @@ export function createLogFollowing(app: App, view: DocumentView, lens: LogLens, 
     statusBar.error(t(`Mitlesen beendet: ${errorText(error)}`, `Following ended: ${errorText(error)}`));
   }
 
-  /** Keeps the log of a pod from filling the memory. A tenth goes at once, because dropping lines takes a while. */
+  /** Keeps a log that does not end from filling the memory. A tenth goes at once, because dropping lines takes a while. */
   function dropOldLines(tab: DocumentTab): void {
     const { model } = tab;
     if (model.getLineCount() <= MAX_LOG_LINES * 1.1) return;
@@ -107,6 +152,10 @@ export function createLogFollowing(app: App, view: DocumentView, lens: LogLens, 
 
   function stopFollowing(tab: DocumentTab): void {
     if (!tab.follower) return;
+    if (tab.stream) {
+      tab.stream.flush();
+      tab.stream.paused = true;
+    }
     tab.follower.stop();
     tab.follower = undefined;
     // The stamp still carries the old time. Without a fresh one the file would look changed.
@@ -116,5 +165,5 @@ export function createLogFollowing(app: App, view: DocumentView, lens: LogLens, 
     }, () => undefined);
   }
 
-  return { startFollowing, stopFollowing };
+  return { startFollowing, stopFollowing, openStream };
 }

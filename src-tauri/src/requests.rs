@@ -65,8 +65,16 @@ pub enum OpenRequest {
 #[serde(rename_all = "camelCase")]
 pub enum Source {
     Path(PathBuf),
-    Text { title: String, text: String },
+    Text {
+        title: String,
+        text: String,
+    },
     Kube(InCluster),
+    /// Lines that the terminal command passes on as they come, see `stream.rs`. Only for a log.
+    Stream {
+        title: String,
+        address: String,
+    },
 }
 
 /// An object, and where the cluster is described.
@@ -158,6 +166,17 @@ impl OpenRequest {
             })
             .collect()
     }
+
+    /// Where a command waits with the lines of a log.
+    pub fn stream(&self) -> Option<&str> {
+        match self {
+            Self::Log {
+                source: Source::Stream { address, .. },
+                ..
+            } => Some(address),
+            _ => None,
+        }
+    }
 }
 
 /// Turns what the system handed over into requests. A request file is used up by this.
@@ -225,7 +244,7 @@ fn store(folder: &Path, request: &OpenRequest) -> std::io::Result<PathBuf> {
     Ok(file)
 }
 
-/// Removes requests that nobody took. The one the app was started for is still needed.
+/// Removes requests that nobody took, and sockets of commands that were killed before the app came. The one the app was started for is still needed.
 pub fn clean_up() {
     for entry in fs::read_dir(cli::exchange_dir())
         .into_iter()
@@ -238,7 +257,9 @@ pub fn clean_up() {
             .and_then(|metadata| metadata.modified())
             .ok()
             .and_then(|time| time.elapsed().ok());
-        if path.extension().is_some_and(|it| it == EXTENSION)
+        if path
+            .extension()
+            .is_some_and(|it| it == EXTENSION || it == "socket")
             && age.is_some_and(|age| age > LEFT_BEHIND)
         {
             let _ = fs::remove_file(path);
