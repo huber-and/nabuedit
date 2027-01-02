@@ -29,6 +29,7 @@ use serde_json::{json, Map, Value};
 use tauri::AppHandle;
 
 use crate::kube_backups;
+use crate::kube_tools::{tools, Tools};
 
 /// Long enough for a plugin that signs in through the browser.
 pub const TIMEOUT: Duration = Duration::from_secs(90);
@@ -47,52 +48,85 @@ const USUAL_FOLDERS: [&str; 8] = [
 
 /// The contexts of the kubeconfig with the namespace each one starts in.
 #[tauri::command(async)]
-pub fn kube_contexts(kubectl: String, kubeconfig: String) -> Result<Value, String> {
+pub fn kube_contexts(app: AppHandle, kubeconfig: Option<String>) -> Result<Value, String> {
+    contexts(&tools(&app, kubeconfig)?)
+}
+
+pub fn contexts(tools: &Tools) -> Result<Value, String> {
     // Without --raw, kubectl leaves the credentials out.
     let args = ["config", "view", "--output=json"].map(String::from);
-    contexts_in(&run(&kubectl, &kubeconfig, &args, None, TIMEOUT)?)
+    contexts_in(&run(tools, &args, None, TIMEOUT)?)
 }
 
 #[tauri::command(async)]
 pub fn kube_namespaces(
-    kubectl: String,
-    kubeconfig: String,
+    app: AppHandle,
+    kubeconfig: Option<String>,
     context: String,
 ) -> Result<Vec<String>, String> {
-    let args = reading(&context, None, "namespaces", "--no-headers");
-    run(&kubectl, &kubeconfig, &args, None, TIMEOUT).map(|table| first_column(&table))
+    namespaces(&tools(&app, kubeconfig)?, &context)
+}
+
+pub fn namespaces(tools: &Tools, context: &str) -> Result<Vec<String>, String> {
+    let args = reading(context, None, "namespaces", "--no-headers");
+    run(tools, &args, None, TIMEOUT).map(|table| first_column(&table))
 }
 
 /// Only the names. The table comes from the server, so no value is sent for it.
 #[tauri::command(async)]
 pub fn kube_names(
-    kubectl: String,
-    kubeconfig: String,
+    app: AppHandle,
+    kubeconfig: Option<String>,
     context: String,
     namespace: String,
     kind: String,
 ) -> Result<Vec<String>, String> {
-    let args = reading(&context, Some(&namespace), resource(&kind)?, "--no-headers");
-    run(&kubectl, &kubeconfig, &args, None, TIMEOUT).map(|table| first_column(&table))
+    names(&tools(&app, kubeconfig)?, &context, &namespace, &kind)
+}
+
+pub fn names(
+    tools: &Tools,
+    context: &str,
+    namespace: &str,
+    kind: &str,
+) -> Result<Vec<String>, String> {
+    let args = reading(context, Some(namespace), resource(kind)?, "--no-headers");
+    run(tools, &args, None, TIMEOUT).map(|table| first_column(&table))
 }
 
 /// The object as JSON. It only passes through memory.
 #[tauri::command(async)]
 pub fn kube_object(
-    kubectl: String,
-    kubeconfig: String,
+    app: AppHandle,
+    kubeconfig: Option<String>,
     context: String,
     namespace: String,
     kind: String,
     name: String,
 ) -> Result<String, String> {
-    let args = reading(
+    object(
+        &tools(&app, kubeconfig)?,
         &context,
-        Some(&namespace),
-        &object_path(&kind, &name)?,
+        &namespace,
+        &kind,
+        &name,
+    )
+}
+
+pub fn object(
+    tools: &Tools,
+    context: &str,
+    namespace: &str,
+    kind: &str,
+    name: &str,
+) -> Result<String, String> {
+    let args = reading(
+        context,
+        Some(namespace),
+        &object_path(kind, name)?,
         "--output=json",
     );
-    run(&kubectl, &kubeconfig, &args, None, TIMEOUT)
+    run(tools, &args, None, TIMEOUT)
 }
 
 /// The entry to change. The values are in the form the object stores, so Base64 for a Secret.
@@ -114,22 +148,13 @@ pub struct Change {
 /// Changes one entry after a backup of the object. Returns the current object, and leaves it alone, if the
 /// entry is not what the change is based on.
 #[tauri::command(async)]
-pub fn kube_write(
-    app: AppHandle,
-    kubectl: String,
-    kubeconfig: String,
-    change: Change,
-) -> Result<Option<Value>, String> {
-    write(&kubectl, &kubeconfig, &change, &kube_backups::folder(&app)?)
+pub fn kube_write(app: AppHandle, change: Change) -> Result<Option<Value>, String> {
+    let tools = tools(&app, change.kubeconfig.clone())?;
+    write(&tools, &change, &kube_backups::folder(&app)?)
 }
 
-fn write(
-    kubectl: &str,
-    kubeconfig: &str,
-    change: &Change,
-    backups: &Path,
-) -> Result<Option<Value>, String> {
-    let kubeconfig = change.kubeconfig.as_deref().unwrap_or(kubeconfig);
+/// `tools` already are those of the change.
+fn write(tools: &Tools, change: &Change, backups: &Path) -> Result<Option<Value>, String> {
     let (context, namespace) = (&change.context, &change.namespace);
     let path = object_path(&change.kind, &change.name)?;
     let get = reading(context, Some(namespace), &path, "--output=json");
@@ -150,7 +175,7 @@ fn write(
     }
     let mut attempts = 3;
     loop {
-        let current: Value = serde_json::from_str(&run(kubectl, kubeconfig, &get, None, TIMEOUT)?)
+        let current: Value = serde_json::from_str(&run(tools, &get, None, TIMEOUT)?)
             .map_err(|error| error.to_string())?;
         let changed = match apply(&current, change)? {
             Outcome::Already => return Ok(None),
@@ -161,7 +186,7 @@ fn write(
             .map_err(|error| format!("backup failed, nothing was written: {error}"))?;
         // The object carries its version, so the server refuses it if somebody was faster.
         let input = Some(changed.to_string());
-        let Err(error) = run(kubectl, kubeconfig, &replace, input, TIMEOUT) else {
+        let Err(error) = run(tools, &replace, input, TIMEOUT) else {
             return Ok(None);
         };
         // After any other failure, such as a lost connection, the object may have been written.
@@ -255,13 +280,12 @@ fn first_column(table: &str) -> Vec<String> {
 }
 
 pub fn run(
-    kubectl: &str,
-    kubeconfig: &str,
+    tools: &Tools,
     args: &[String],
     input: Option<String>,
     timeout: Duration,
 ) -> Result<String, String> {
-    let (program, mut child) = start(kubectl, kubeconfig, args, input.is_some())?;
+    let (program, mut child) = start(tools, args, input.is_some())?;
     let failed = |error: std::io::Error| format!("{}: {error}", program.display());
     if let (Some(mut pipe), Some(input)) = (child.stdin.take(), input) {
         // On the side, because kubectl may answer before it has read everything.
@@ -292,18 +316,13 @@ pub fn run(
 }
 
 /// Starts kubectl. Also returns where it was found.
-pub fn start(
-    kubectl: &str,
-    kubeconfig: &str,
-    args: &[String],
-    with_input: bool,
-) -> Result<(PathBuf, Child), String> {
+pub fn start(tools: &Tools, args: &[String], with_input: bool) -> Result<(PathBuf, Child), String> {
     let mut folders: Vec<PathBuf> =
         env::split_paths(&env::var_os("PATH").unwrap_or_default()).collect();
     if cfg!(unix) {
         folders.extend(USUAL_FOLDERS.map(expand_home));
     }
-    let program = find(kubectl.trim(), &folders)?;
+    let program = find(tools.kubectl.trim(), &folders)?;
     // Plugins that sign in often lie beside kubectl.
     folders.extend(program.parent().map(Path::to_path_buf));
 
@@ -318,8 +337,9 @@ pub fn start(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .env("PATH", env::join_paths(&folders).unwrap_or_default());
-    if !kubeconfig.trim().is_empty() {
-        command.env("KUBECONFIG", config_paths(kubeconfig.trim())?);
+    let kubeconfig = tools.kubeconfig.trim();
+    if !kubeconfig.is_empty() {
+        command.env("KUBECONFIG", config_paths(kubeconfig)?);
     }
     #[cfg(windows)]
     {
@@ -418,10 +438,7 @@ mod tests {
 
     #[test]
     fn refuses_anything_but_names_and_the_two_kinds() {
-        let object = |kind: &str, name: &str| {
-            let empty = String::new;
-            kube_object(empty(), empty(), empty(), empty(), kind.into(), name.into())
-        };
+        let object = |kind: &str, name: &str| super::object(&Tools::default(), "", "", kind, name);
         assert!(object("Pod", "a").unwrap_err().contains("kind"));
         for name in ["", "a b", "a,b", "a/b", "a\n"] {
             assert!(object("Secret", name).unwrap_err().contains("name"));
@@ -445,12 +462,20 @@ mod tests {
 
     #[test]
     fn names_what_is_missing() {
-        let call =
-            |kubectl: &str, config: &str| run(kubectl, config, &[], None, TIMEOUT).unwrap_err();
+        let call = |kubectl: &str, config: &str| {
+            run(&with(kubectl, config), &[], None, TIMEOUT).unwrap_err()
+        };
         assert!(call("/no/kubectl", "").contains("/no/kubectl"));
         let program = env::current_exe().unwrap();
         assert!(call(program.to_str().unwrap(), "/no/config").contains("/no/config"));
         assert!(find("", &["/no".into()]).is_err());
+    }
+
+    fn with(kubectl: &str, kubeconfig: &str) -> Tools {
+        Tools {
+            kubectl: kubectl.into(),
+            kubeconfig: kubeconfig.into(),
+        }
     }
 
     fn change(expected: Option<&str>, value: &str) -> Change {
@@ -513,7 +538,7 @@ mod tests {
             let kubectl = script("args", r#"printf '%s\n' "$@" "$KUBECONFIG" "$PATH""#);
             let config = kubectl.to_str().unwrap();
             let args = reading("my ctx", Some("shop"), "secrets/a", "--output=json");
-            let output = run(config, config, &args, None, TIMEOUT).unwrap();
+            let output = run(&with(config, config), &args, None, TIMEOUT).unwrap();
             let lines: Vec<&str> = output.lines().collect();
             assert_eq!(
                 lines[..7],
@@ -559,8 +584,7 @@ cat > object.json"#
             let (kubectl, folder) = cluster("write", "");
             let write = |change: &Change| {
                 super::write(
-                    kubectl.to_str().unwrap(),
-                    "",
+                    &with(kubectl.to_str().unwrap(), ""),
                     change,
                     &folder.join("backups"),
                 )
@@ -589,8 +613,8 @@ cat > object.json"#
                 kubeconfig: Some(kubectl_path.into()),
                 ..change(Some("old"), "new")
             };
-            // The kubeconfig of the settings would fail.
-            let result = super::write(kubectl_path, "/missing", &change, &folder.join("backups"));
+            let tools = with(kubectl_path, kubectl_path);
+            let result = super::write(&tools, &change, &folder.join("backups"));
             assert_eq!(result, Ok(None));
             let backup = fs::read_dir(folder.join("backups")).unwrap().next();
             let backup = fs::read(backup.unwrap().unwrap().path()).unwrap();
@@ -614,8 +638,7 @@ cat > object.json"#
             ] {
                 let (kubectl, folder) = cluster(name, &format!("echo '{error}' >&2; exit 1"));
                 let result = super::write(
-                    kubectl.to_str().unwrap(),
-                    "",
+                    &with(kubectl.to_str().unwrap(), ""),
                     &change(Some("old"), "new"),
                     &folder.join("backups"),
                 );
@@ -631,8 +654,7 @@ cat > object.json"#
             let (kubectl, folder) = cluster("nobackup", "");
             fs::write(folder.join("backups"), "in the way").unwrap();
             let result = super::write(
-                kubectl.to_str().unwrap(),
-                "",
+                &with(kubectl.to_str().unwrap(), ""),
                 &change(Some("old"), "new"),
                 &folder.join("backups"),
             );
@@ -644,16 +666,18 @@ cat > object.json"#
         #[test]
         fn takes_large_output_and_stops_a_hanging_call() {
             let kubectl = script("large", "head -c 3000000 /dev/zero | tr '\\0' 'x'");
-            let output = run(kubectl.to_str().unwrap(), "", &[], None, TIMEOUT).unwrap();
+            let output = run(&with(kubectl.to_str().unwrap(), ""), &[], None, TIMEOUT).unwrap();
             assert_eq!(output.len(), 3_000_000);
             remove(&kubectl);
 
             let kubectl = script("hang", "exec sleep 30");
             let start = Instant::now();
             let timeout = Duration::from_millis(300);
-            assert!(run(kubectl.to_str().unwrap(), "", &[], None, timeout)
-                .unwrap_err()
-                .contains("no answer"));
+            assert!(
+                run(&with(kubectl.to_str().unwrap(), ""), &[], None, timeout)
+                    .unwrap_err()
+                    .contains("no answer")
+            );
             assert!(start.elapsed() < Duration::from_secs(5));
             remove(&kubectl);
         }

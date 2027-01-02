@@ -23,6 +23,9 @@ Such lines come only once. So this log is read *also in the background*, unlike 
 and the setting for following does not apply to it. While the user pauses it, the lines wait in memory. The limit of 200,000 lines is
 the same as for pods.
 
+The page tells the backend which lines it has dealt with. At most 4 MB are on their way. Then the command stops reading, and the program
+that writes *has to wait*. So a flood of lines does not fill the memory. A line longer than 4 MB is broken.
+
 The connection is also the sign of life in both directions: the command returns when the tab or the app is closed, and the
 tab stays with its text when the input ends.
 
@@ -61,5 +64,6 @@ except for an empty socket, and that happens at the next start of the app.
 
 * Two kinds of connection, one for macOS and one for Windows
 * A long log in the background costs memory and a little time
+* A program that writes faster than the page can show is slowed down
 * On Windows other users could open the pipe for reading. The command sends nothing before the app has written to it, which only
 the same user may

@@ -122,7 +122,7 @@ test('stays with the kubeconfig an entry came with, also when a backup is restor
   // The same name from the settings is another object.
   await openEntry('prod', 'Secrets', 'db', 'password');
   expect(titles()).toHaveLength(2);
-  expect(mock.kubeconfigs.at(-1)).toBe('');
+  expect(mock.kubeconfigs.at(-1)).toBeNull();
 });
 
 test('writes nothing when the entry was changed meanwhile, and asks again with the new state', async () => {

@@ -16,7 +16,7 @@
  * @author Andreas Huber
  */
 
-import { call, Channel, type Backend, type BackendArgs, type BackendResult, type LogEvent, type KubeLogRequest, type KubeTools } from '../platform/backend';
+import { call, Channel, type Backend, type BackendArgs, type BackendResult, type LogEvent, type KubeAccess, type KubeLogRequest } from '../platform/backend';
 import { t } from '../core/i18n';
 import { entryText, entries, isBinary, objectText, type KubeObject, type WorkloadLogRef, type KubeLogRef, type KubeRef, type KubeSource, type PodLogRef, isLogRef } from './kube-text';
 import { GroupLogReader, PodLogReader, sinceOf, type LogPosition, type LogReader } from '../logs/pod-log';
@@ -70,14 +70,14 @@ export interface KubeEntry {
 }
 
 /** The commands that need kubectl. */
-type KubeCommand = { [K in keyof Backend]: BackendArgs<K> extends KubeTools ? K : never }[keyof Backend];
+type KubeCommand = { [K in keyof Backend]: BackendArgs<K> extends KubeAccess ? K : never }[keyof Backend];
 
 /** A followed log drops its oldest lines beyond this. */
 export const MAX_LOG_LINES = 200_000;
 
 /** Access to the clusters of the kubeconfig. The only thing the backend changes is a single entry. */
 export class Kube {
-  constructor(private readonly settings: () => Pick<Settings, 'kubectl' | 'kubeconfig' | 'podLogLines'>) {}
+  constructor(private readonly settings: () => Pick<Settings, 'podLogLines'>) {}
 
   contexts(): Promise<KubeContexts> {
     return this.call('kube_contexts');
@@ -166,7 +166,7 @@ export class Kube {
     const stored = (value: string) => (ref.kind === 'Secret' ? encodeBase64(value) : value);
     const { context, namespace, kind, name, key, kubeconfig } = ref;
     const change = { context, namespace, kind, name, key: key!, kubeconfig: kubeconfig ?? null, expected: expected === undefined ? null : stored(expected), value: stored(text) };
-    const current = await this.call('kube_write', { change });
+    const current = await call('kube_write', { change });
     return current ? { text: entryText(current, key!) } : undefined;
   }
 
@@ -187,10 +187,9 @@ export class Kube {
     return JSON.parse(await this.call('kube_object', { context, namespace, kind, name }, kubeconfig)) as KubeObject;
   }
 
-  /** Adds the tools from the settings, or the kubeconfig an object came with. */
-  private call<K extends KubeCommand>(command: K, ...args: {} extends Omit<BackendArgs<K>, keyof KubeTools> ? [] : [Omit<BackendArgs<K>, keyof KubeTools>, kubeconfig?: string]): Promise<BackendResult<K>> {
-    const { kubectl, kubeconfig } = this.settings();
-    const tools: KubeTools = { kubectl, kubeconfig: args[1] ?? kubeconfig };
-    return (call as (command: K, args: unknown) => Promise<BackendResult<K>>)(command, { ...args[0], ...tools });
+  /** Adds the kubeconfig an object came with. */
+  private call<K extends KubeCommand>(command: K, ...args: {} extends Omit<BackendArgs<K>, keyof KubeAccess> ? [] : [Omit<BackendArgs<K>, keyof KubeAccess>, kubeconfig?: string]): Promise<BackendResult<K>> {
+    const access: KubeAccess = { kubeconfig: args[1] ?? null };
+    return (call as (command: K, args: unknown) => Promise<BackendResult<K>>)(command, { ...args[0], ...access });
   }
 }

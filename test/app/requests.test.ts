@@ -234,6 +234,7 @@ describe('a log from another program', () => {
 
   test('opens empty, is followed at once and leaves the setting alone', async () => {
     write('/config/settings.json', '{}');
+    mock.readOn = 0;
     await request(log(stream()));
     expect([titles(), shown(), live()]).toEqual([[`*${TITLE}`], '', true]);
     expect(editor.getModel()!.getLanguageId()).toBe('log');
@@ -241,11 +242,14 @@ describe('a log from another program', () => {
     await send({ text: entry(5, 'INFO', '\x1b[32mstarted\x1b[0m') });
     expect(shown()).toBe(entry(5, 'INFO', 'started'));
     expect(tab(TITLE).classList.contains('dirty')).toBe(false);
+    // The backend goes on only when the page does, also while it holds lines back.
+    expect(mock.readOn).toBe(1);
     // Halted by hand, nothing is lost.
     await run('follow');
     expect(live()).toBe(false);
     await send({ text: entry(6, 'INFO', 'second') });
     expect(shown()).not.toContain('second');
+    expect(mock.readOn).toBe(2);
     expect(editor.getRawOptions().readOnly).toBe(true);
     await run('follow');
     expect(live()).toBe(true);
@@ -253,6 +257,15 @@ describe('a log from another program', () => {
     expect(read('/config/settings.json')).not.toContain('"followLogs":true');
     await run('close');
     expect(mock.streams.has(ADDRESS)).toBe(false);
+  });
+
+  test('does not wait for a timer when much comes at once', async () => {
+    await request(log(stream()));
+    mock.readOn = 0;
+    mock.streams.get(ADDRESS)!({ text: `${'x'.repeat(1024 * 1024)}\n` });
+    // Timers are slow while the window is hidden, and the program would have to wait.
+    expect(mock.readOn).toBe(1);
+    expect(shown()).toContain('xxx');
   });
 
   test('goes on in the background and stays while it is empty', async () => {
@@ -348,5 +361,16 @@ describe('a log from another program', () => {
     await settle(500);
     expect(editor.getModel()!.getLineCount()).toBe(200_000);
     expect(shown().endsWith('line 449999\n')).toBe(true);
+    // The text is built anew once more was dropped than is shown. The selection moves along with its line.
+    editor.setSelection(new monaco.Range(199_000, 1, 199_000, 5));
+    const line = editor.getModel()!.getLineContent(199_000);
+    let flushed = false;
+    const listener = editor.getModel()!.onDidChangeContent((event) => (flushed ||= event.isFlush));
+    await send({ text: many(450_000) });
+    listener.dispose();
+    expect(flushed).toBe(true);
+    expect(shown().endsWith('line 599999\n')).toBe(true);
+    expect(editor.getModel()!.getLineContent(editor.getSelection()!.startLineNumber)).toBe(line);
+    expect(tab(TITLE).classList.contains('dirty')).toBe(false);
   });
 });

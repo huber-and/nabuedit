@@ -22,7 +22,7 @@
 //! The app begins with one byte. Then the command sends pieces, each with its length in front, and an empty one at the
 //! end of its input. The app closes the connection when the tab is closed, or after the last piece, and the command ends.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::future::pending;
 use std::io::{Error, Read, Result};
 use std::sync::Mutex;
@@ -41,6 +41,9 @@ use crate::kube_logs::Lines;
 /// On Windows others may open the pipe for reading, but not for writing. So nothing is sent before this has come.
 const HELLO: u8 = b'h';
 const PIECE: usize = 64 * 1024;
+/// So much may be on its way to the page. Then the command has to wait, and with it the program that writes, so that a
+/// flood of lines does not pile up in the memory.
+const MAX_UNREAD: usize = 4 * 1024 * 1024;
 
 #[cfg(unix)]
 mod place {
@@ -192,9 +195,17 @@ async fn send(mut input: impl Read + Send + 'static, connection: impl AsyncRead 
     }
 }
 
+/// What the page tells a connection.
+enum Order<T> {
+    /// It wants the lines now.
+    Follow(T),
+    /// It has dealt with so many more texts.
+    ReadOn(usize),
+}
+
 /// The connections of the app by their address. A connection ends when its sender is dropped.
 #[derive(Default)]
-pub struct Streams(Mutex<HashMap<String, mpsc::UnboundedSender<Channel<Value>>>>);
+pub struct Streams(Mutex<HashMap<String, mpsc::UnboundedSender<Order<Channel<Value>>>>>);
 
 impl Streams {
     /// Connects at once, so that the command knows it was heard, even while the page still asks the user something.
@@ -210,7 +221,7 @@ impl Streams {
 
 async fn receive<T>(
     address: String,
-    mut receiver: mpsc::UnboundedReceiver<T>,
+    mut receiver: mpsc::UnboundedReceiver<Order<T>>,
     send: impl Fn(&T, Value) -> bool,
 ) {
     let connection = async {
@@ -220,7 +231,7 @@ async fn receive<T>(
         Ok::<_, Error>(connection)
     };
     let connection = timeout(Duration::from_secs(5), connection).await;
-    let Some(page) = receiver.recv().await else {
+    let Some(Order::Follow(page)) = receiver.recv().await else {
         return;
     };
     let mut connection = match connection {
@@ -235,15 +246,38 @@ async fn receive<T>(
         }
     };
     let mut lines = Lines::default();
+    // The sizes of the texts the page has not dealt with yet.
+    let mut unread = VecDeque::new();
+    // Reading a piece must go on where it was, so it is not started again after an order.
+    let (pieces, mut next) = mpsc::channel(1);
+    let reading = async move {
+        while let Some(piece) = read_piece(&mut connection).await {
+            if pieces.send(piece).await.is_err() {
+                break;
+            }
+        }
+        // Tells that there are no more. The connection stays open until the page has everything.
+        drop(pieces);
+        pending::<()>().await;
+    };
+    tokio::pin!(reading);
     loop {
         let piece = tokio::select! {
-            piece = read_piece(&mut connection) => piece,
-            // The tab was closed.
-            _ = receiver.recv() => return,
+            order = receiver.recv() => match order {
+                Some(Order::ReadOn(count)) => {
+                    unread.drain(..count.min(unread.len()));
+                    continue;
+                }
+                // The tab was closed.
+                _ => return,
+            },
+            piece = next.recv(), if unread.iter().sum::<usize>() < MAX_UNREAD => piece,
+            _ = &mut reading => return,
         };
         // Without an end when the command was killed, which makes no difference here.
         let Some(piece) = piece else { break };
         if let Some(text) = lines.add(&piece) {
+            unread.push_back(text.len());
             if !send(&page, json!({ "text": text })) {
                 return;
             }
@@ -273,10 +307,20 @@ pub fn follow_stream(
     channel: Channel<Value>,
 ) -> std::result::Result<(), String> {
     let streams = streams.0.lock().unwrap();
-    let sent = streams.get(&address).map(|sender| sender.send(channel));
+    let sent = streams
+        .get(&address)
+        .map(|sender| sender.send(Order::Follow(channel)));
     match sent {
         Some(Ok(())) => Ok(()),
         _ => Err("the log has ended".into()),
+    }
+}
+
+/// The page has dealt with so many more texts.
+#[tauri::command]
+pub fn read_on(streams: State<Streams>, address: String, count: usize) {
+    if let Some(sender) = streams.0.lock().unwrap().get(&address) {
+        let _ = sender.send(Order::ReadOn(count));
     }
 }
 
@@ -305,7 +349,7 @@ mod tests {
     struct Connected {
         input: std_mpsc::Sender<Vec<u8>>,
         events: std_mpsc::Receiver<Value>,
-        page: mpsc::UnboundedSender<()>,
+        page: mpsc::UnboundedSender<Order<()>>,
         command: thread::JoinHandle<Result<()>>,
         address: String,
     }
@@ -347,7 +391,7 @@ mod tests {
     fn brings_every_line_and_ends_with_the_input() {
         let it = connected();
         it.input.send(b"a\n\xc3".to_vec()).unwrap();
-        it.page.send(()).unwrap();
+        it.page.send(Order::Follow(())).unwrap();
         assert_eq!(
             it.events.recv_timeout(SOON).unwrap(),
             json!({"text": "a\n"})
@@ -368,7 +412,11 @@ mod tests {
         loop {
             let event = it.events.recv_timeout(SOON).unwrap();
             match event["text"].as_str() {
-                Some(more) => text += more,
+                Some(more) => {
+                    text += more;
+                    // Nobody listens any more after the last one.
+                    it.page.send(Order::ReadOn(1)).ok();
+                }
                 None => {
                     assert_eq!(event, json!({"end": null}));
                     break;
@@ -383,12 +431,39 @@ mod tests {
     }
 
     #[test]
+    fn waits_for_a_page_that_is_behind() {
+        let it = connected();
+        it.page.send(Order::Follow(())).unwrap();
+        let line = [vec![b'x'; 60_000], b"\n".to_vec()].concat();
+        for _ in 0..300 {
+            it.input.send(line.clone()).unwrap();
+        }
+        drop(it.input);
+        let pause = Duration::from_millis(500);
+        let mut texts = 0;
+        while it.events.recv_timeout(pause).is_ok() {
+            texts += 1;
+        }
+        assert_eq!(texts, MAX_UNREAD.div_ceil(line.len()));
+        // Goes on as soon as the page does, up to the end.
+        it.page.send(Order::ReadOn(texts)).unwrap();
+        let mut ended = false;
+        while let Ok(event) = it.events.recv_timeout(pause) {
+            ended = event.get("end").is_some();
+            texts += usize::from(!ended);
+            it.page.send(Order::ReadOn(1)).ok();
+        }
+        assert_eq!((texts, ended), (300, true));
+        it.command.join().unwrap().unwrap();
+    }
+
+    #[test]
     fn lets_the_command_return_when_the_tab_is_closed() {
         for read in [false, true] {
             let it = connected();
             it.input.send(b"a\n".to_vec()).unwrap();
             if read {
-                it.page.send(()).unwrap();
+                it.page.send(Order::Follow(())).unwrap();
                 it.events.recv_timeout(SOON).unwrap();
             }
             drop(it.page);
@@ -399,7 +474,7 @@ mod tests {
     #[test]
     fn says_when_nobody_waits_at_the_address() {
         let (page, orders) = mpsc::unbounded_channel();
-        page.send(()).unwrap();
+        page.send(Order::Follow(())).unwrap();
         let (events, received) = std_mpsc::channel();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()

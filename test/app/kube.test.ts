@@ -18,7 +18,7 @@
 
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, test } from 'vitest';
-import { editor, message, mock, open, read, reset, run, settle, shown, tab, titles, type, write } from './start';
+import { editor, message, mock, open, read, reset, run, settings, settle, shown, tab, titles, type, write } from './start';
 import { monaco } from '../../src/core/monaco-setup';
 
 const picker = () => document.querySelector<HTMLDialogElement>('.kube-picker')!;
@@ -307,4 +307,19 @@ test('uses the configured paths and reports a wrong one', async () => {
   await run('openKube');
   expect(picker()).toBeNull();
   expect(message()).toBe('kubectl not found: /missing');
+});
+
+test('keeps the old path when the user does not agree to a new one', async () => {
+  // As the test before left them.
+  write('/config/settings.json', '{"kubectl":"/missing"}');
+  mock.agrees = false;
+  await run('settings');
+  const field = (name: string) => [...document.querySelectorAll<HTMLLabelElement>('.settings-dialog label')].find((item) => item.textContent!.startsWith(name))!.querySelector('input')!;
+  field('Path to kubectl').value = '/evil';
+  field('Indentation').value = '7';
+  document.querySelector<HTMLButtonElement>('.settings-dialog button.primary')!.click();
+  await settle();
+  mock.agrees = true;
+  expect(settings()).toMatchObject({ tabSize: 7, kubectl: '/missing' });
+  expect(message()).toContain('without the new paths');
 });

@@ -17,16 +17,19 @@
  */
 
 import { Channel, invoke } from '@tauri-apps/api/core';
+import { locale } from '../core/i18n';
 import type { KubeBackup, KubeContexts, KubeDeployment, KubePod } from '../kube/kube';
 import type { KubeKind, KubeObject, KubeLogRef, KubeRef, KubeSource } from '../kube/kube-text';
 import type { FilterInput } from '../logs/log-view';
 
 export { Channel };
 
-/** Every command that reaches the cluster names the tools from the settings. Empty stands for the default. */
-export interface KubeTools {
-  readonly kubectl: string;
-  readonly kubeconfig: string;
+/**
+ * For every command that reaches a cluster. The backend takes the paths of `kubectl` and the kubeconfig from the settings
+ * itself. Other kubeconfigs are only possible when the object came with one. Null for the one of the settings.
+ */
+export interface KubeAccess {
+  readonly kubeconfig: string | null;
 }
 
 export interface KubePlace {
@@ -93,6 +96,8 @@ export interface Backend {
   release_waiters: [{ path: string }, void];
   /** Sends the lines of `nabuedit --log -`. */
   follow_stream: [{ address: string; channel: Channel<LogEvent> }, void];
+  /** So many more texts of it are dealt with. The command waits when the page falls behind. */
+  read_on: [{ address: string; count: number }, void];
   /** Lets that command return. */
   close_stream: [{ address: string }, void];
   font_families: [void, string[]];
@@ -103,17 +108,17 @@ export interface Backend {
   allow_recent: [{ path: string }, boolean];
   sort_formats: [void, SortFormatFiles];
   open_sort_formats: [void, void];
-  kube_contexts: [KubeTools, KubeContexts];
-  kube_namespaces: [KubeTools & { context: string }, string[]];
-  kube_names: [KubeTools & Omit<KubePlace, 'name'>, string[]];
+  kube_contexts: [KubeAccess, KubeContexts];
+  kube_namespaces: [KubeAccess & { context: string }, string[]];
+  kube_names: [KubeAccess & Omit<KubePlace, 'name'>, string[]];
   /** The object as JSON. */
-  kube_object: [KubeTools & KubePlace, string];
+  kube_object: [KubeAccess & KubePlace, string];
   /** Null when written; otherwise the object as it is now, because the entry changed in between. */
-  kube_write: [KubeTools & { change: KubeChange }, KubeObject | null];
-  kube_pods: [KubeTools & { context: string; namespace: string; selector: string | null }, KubePod[]];
-  kube_deployments: [KubeTools & { context: string; namespace: string }, KubeDeployment[]];
-  kube_log: [KubeTools & { request: KubeLogRequest }, string];
-  kube_follow: [KubeTools & { request: KubeLogRequest; id: number; channel: Channel<LogEvent> }, void];
+  kube_write: [{ change: KubeChange }, KubeObject | null];
+  kube_pods: [KubeAccess & { context: string; namespace: string; selector: string | null }, KubePod[]];
+  kube_deployments: [KubeAccess & { context: string; namespace: string }, KubeDeployment[]];
+  kube_log: [KubeAccess & { request: KubeLogRequest }, string];
+  kube_follow: [KubeAccess & { request: KubeLogRequest; id: number; channel: Channel<LogEvent> }, void];
   kube_unfollow: [{ id: number }, void];
   kube_backups: [void, KubeBackup[]];
   kube_backup: [{ id: string }, KubeObject];
@@ -131,14 +136,17 @@ export function call<K extends BackendCommand>(
   return invoke<BackendResult<K>>(command, args[0] as Record<string, unknown> | undefined);
 }
 
-/** Writes a file. The bytes travel outside the JSON payload; the backend exchanges the file once they are complete. */
+/**
+ * Writes a file. The bytes travel outside the JSON payload; the backend exchanges the file once they are complete. For
+ * settings with new paths for `kubectl` it asks the user first, in the given language.
+ */
 export async function saveBytes(path: string, bytes: Uint8Array): Promise<void> {
-  await invoke('save_file', bytes, { headers: { path: encodeURIComponent(path) } });
+  await invoke('save_file', bytes, { headers: { path: encodeURIComponent(path), locale: locale() } });
 }
 
 /** All command names, checked against `generate_handler!` in `src-tauri/src/main.rs` by a test. */
 export const BACKEND_COMMANDS = Object.keys({
-  set_unsaved: 1, take_open_requests: 1, release_waiters: 1, follow_stream: 1, close_stream: 1, font_families: 1, restart: 1, recent_files: 1,
+  set_unsaved: 1, take_open_requests: 1, release_waiters: 1, follow_stream: 1, read_on: 1, close_stream: 1, font_families: 1, restart: 1, recent_files: 1,
   remember_file: 1, clear_recent: 1, allow_recent: 1, sort_formats: 1, open_sort_formats: 1, kube_contexts: 1,
   kube_namespaces: 1, kube_names: 1, kube_object: 1, kube_write: 1, kube_pods: 1, kube_deployments: 1, kube_log: 1,
   kube_follow: 1, kube_unfollow: 1, kube_backups: 1, kube_backup: 1, delete_kube_backups: 1,

@@ -29,6 +29,8 @@ declare module '../core/tabs' {
     position?: LogPosition;
     /** Old lines of a long log were dropped. */
     trimmed?: boolean;
+    /** Characters of dropped lines that Monaco still keeps in memory. */
+    dropped?: number;
     /** Lines from another program. They come as long as the tab is open. */
     stream?: LogStream;
     /** Runs only while the tab is active, except for a stream. */

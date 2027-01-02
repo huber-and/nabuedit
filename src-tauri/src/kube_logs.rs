@@ -25,9 +25,10 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 use tauri::ipc::Channel;
-use tauri::State;
+use tauri::{AppHandle, State};
 
 use crate::kube::{problem, read_all, reading, run, start, TIMEOUT};
+use crate::kube_tools::{tools, Tools};
 
 /// The running `kubectl logs --follow`, by the number the page gave them.
 #[derive(Default)]
@@ -69,29 +70,37 @@ enum Target {
 /// Names, states and containers. The rest of a pod, such as its environment, is not passed on.
 #[tauri::command(async)]
 pub fn kube_pods(
-    kubectl: String,
-    kubeconfig: String,
+    app: AppHandle,
+    kubeconfig: Option<String>,
     context: String,
     namespace: String,
     selector: Option<String>,
 ) -> Result<Vec<Value>, String> {
-    let mut args = reading(&context, Some(&namespace), "pods", "--output=json");
+    pods(&tools(&app, kubeconfig)?, &context, &namespace, selector)
+}
+
+pub fn pods(
+    tools: &Tools,
+    context: &str,
+    namespace: &str,
+    selector: Option<String>,
+) -> Result<Vec<Value>, String> {
+    let mut args = reading(context, Some(namespace), "pods", "--output=json");
     args.extend(selector.map(|selector| format!("--selector={selector}")));
-    let pods = run(&kubectl, &kubeconfig, &args, None, TIMEOUT)?;
+    let pods = run(tools, &args, None, TIMEOUT)?;
     let pods: Value = serde_json::from_str(&pods).map_err(|error| error.to_string())?;
     Ok(list(&pods["items"]).map(pod).collect())
 }
 
 #[tauri::command(async)]
 pub fn kube_deployments(
-    kubectl: String,
-    kubeconfig: String,
+    app: AppHandle,
+    kubeconfig: Option<String>,
     context: String,
     namespace: String,
 ) -> Result<Vec<Value>, String> {
     workloads(
-        &kubectl,
-        &kubeconfig,
+        &tools(&app, kubeconfig)?,
         &context,
         &namespace,
         "deployments.apps",
@@ -100,14 +109,13 @@ pub fn kube_deployments(
 
 /// `resource` is `deployments.apps`, `statefulsets.apps` or `daemonsets.apps`.
 pub fn workloads(
-    kubectl: &str,
-    kubeconfig: &str,
+    tools: &Tools,
     context: &str,
     namespace: &str,
     resource: &str,
 ) -> Result<Vec<Value>, String> {
     let args = reading(context, Some(namespace), resource, "--output=json");
-    let workloads = run(kubectl, kubeconfig, &args, None, TIMEOUT)?;
+    let workloads = run(tools, &args, None, TIMEOUT)?;
     let workloads: Value = serde_json::from_str(&workloads).map_err(|error| error.to_string())?;
     Ok(list(&workloads["items"]).map(workload).collect())
 }
@@ -115,28 +123,28 @@ pub fn workloads(
 /// The lines with their times in front.
 #[tauri::command(async)]
 pub fn kube_log(
-    kubectl: String,
-    kubeconfig: String,
+    app: AppHandle,
+    kubeconfig: Option<String>,
     request: LogRequest,
 ) -> Result<String, String> {
     let mut args = log_args(&request);
     args.push("--request-timeout=80s".into());
-    run(&kubectl, &kubeconfig, &args, None, TIMEOUT)
+    run(&tools(&app, kubeconfig)?, &args, None, TIMEOUT)
 }
 
 /// Sends `{text}` with complete lines as they come, and `{end}` with a problem or null when kubectl ends.
 #[tauri::command(async)]
 pub fn kube_follow(
     follows: State<Follows>,
-    kubectl: String,
-    kubeconfig: String,
+    app: AppHandle,
+    kubeconfig: Option<String>,
     request: LogRequest,
     id: u32,
     channel: Channel<Value>,
 ) -> Result<(), String> {
     let mut args = log_args(&request);
     args.push("--follow".into());
-    let (_, mut child) = start(&kubectl, &kubeconfig, &args, false)?;
+    let (_, mut child) = start(&tools(&app, kubeconfig)?, &args, false)?;
     let stdout = child.stdout.take().unwrap();
     let stderr = read_all(child.stderr.take().unwrap());
     let child = Arc::new(Mutex::new(child));
@@ -206,6 +214,9 @@ fn log_args(request: &LogRequest) -> Vec<String> {
     args
 }
 
+/// Longer lines are broken, because something that never ends a line would fill the memory.
+const MAX_LINE: usize = 4 * 1024 * 1024;
+
 /// Cuts what arrives into complete lines, so that neither a line nor a character is torn apart.
 #[derive(Default)]
 pub struct Lines(Vec<u8>);
@@ -215,9 +226,25 @@ impl Lines {
     pub fn add(&mut self, piece: &[u8]) -> Option<String> {
         let start = self.0.len();
         self.0.extend_from_slice(piece);
-        let last = piece.iter().rposition(|byte| *byte == b'\n')?;
+        let Some(last) = piece.iter().rposition(|byte| *byte == b'\n') else {
+            return (self.0.len() > MAX_LINE).then(|| self.cut());
+        };
         let lines: Vec<u8> = self.0.drain(..=start + last).collect();
         Some(String::from_utf8_lossy(&lines).into_owned())
+    }
+
+    /// The start of a line that goes on for too long, as a line of its own.
+    fn cut(&mut self) -> String {
+        // Not within a character, which has up to three more bytes that begin with 10.
+        let mut end = self.0.len();
+        while end > self.0.len() - 4 && self.0[end - 1] & 0xc0 == 0x80 {
+            end -= 1;
+        }
+        if self.0[end - 1] >= 0xc0 {
+            end -= 1;
+        }
+        let start: Vec<u8> = self.0.drain(..end).collect();
+        format!("{}\n", String::from_utf8_lossy(&start))
     }
 
     /// A last line without an end.
@@ -415,6 +442,17 @@ mod tests {
             buffer[..piece.len()].copy_from_slice(piece);
             Ok(piece.len())
         }
+    }
+
+    #[test]
+    fn breaks_a_line_without_an_end() {
+        let mut lines = Lines::default();
+        assert_eq!(lines.add(&vec![b'x'; MAX_LINE]), None);
+        // The first byte of an ä stays for the next line.
+        let broken = lines.add(b"y\xc3").unwrap();
+        assert_eq!(broken.len(), MAX_LINE + 2);
+        assert!(broken.ends_with("y\n"));
+        assert_eq!(lines.add(b"\xa4\n").unwrap(), "\u{e4}\n");
     }
 
     #[test]

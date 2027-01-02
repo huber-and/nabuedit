@@ -183,7 +183,9 @@ export function isTemplate(text: string): boolean {
 
 function hasJsonComments(text: string): boolean {
   // Outside strings only: a URL in a value is no comment.
-  return /^(?:[^"/]|"(?:[^"\\\n]|\\.)*")*\/[/*]/m.test(text.slice(0, 100_000));
+  // Passes each place once. A pattern for the whole text would start again at every line.
+  for (const [found] of text.slice(0, 100_000).matchAll(/"(?:[^"\\\n]|\\.)*"?|\/[/*]/g)) if (found[0] === '/') return true;
+  return false;
 }
 
 const SAMPLE_LENGTH = 100_000;

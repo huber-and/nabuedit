@@ -50,9 +50,13 @@ the tab counts as unchanged, and editing starts again from what the cluster has.
 `kubectl` is searched in the `PATH` and the usual folders, since apps started from the Finder do not get the `PATH` of the
 shell. The settings can name another `kubectl` and another kubeconfig.
 
+Both can start programs, so *the page does not choose them*. The backend reads them from the settings by itself. Before it stores settings
+with a new path, it asks with a dialog of the system, which the page can neither change nor answer. So even if foreign code
+ever ran in the page, it could not start a program this way.
+
 A program that starts NabuEdit, such as a cluster browser, can have clusters of its own. So the terminal command may name a kubeconfig too. It
 belongs to the object from then on: reading, writing, following and the backup use it, because the same context name can mean another cluster
-in another file. An assistant cannot name one, since a kubeconfig can start programs.
+in another file. The backend remembers the kubeconfigs that came this way or are in a backup, and refuses any other from the page. An assistant cannot name one, since a kubeconfig can start programs.
 
 == Justification
 
@@ -110,4 +114,4 @@ tabs, objects can also just be looked at, searched and reloaded, and comparing h
 * Pods are not restarted, and Helm or GitOps may overwrite a change
 * Decoded Secrets are visible on the screen
 * Other kinds, labels and annotations are not shown
-* The path to `kubectl` is a setting, so whoever can write the settings decides which program is started
+* The path to `kubectl` is a setting, so a program that can write the file of the settings decides which program is started
